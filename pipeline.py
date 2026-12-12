@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -70,7 +71,14 @@ async def gather_market_context(binance: BinanceClient,
     # 1h/4h/12h/1d always fetched: HTF bias, sessions, and the 4-TF reversal read.
     needed = {"1h", "4h", "12h", "1d", signal_timeframe} | set(profile["mtf"])
     tfs = sorted(needed)
-    frames = await asyncio.gather(*[binance.klines(tf, limit=300) for tf in tfs])
+    # One venue per analysis when the client can guarantee it (MarketClient);
+    # plain single-exchange clients have nothing to mix.
+    # Looked up on the class so a mock client does not grow the method.
+    if callable(getattr(type(binance), "klines_many", None)):
+        by_tf = await binance.klines_many(tfs, limit=300)
+        frames = [by_tf[tf] for tf in tfs]
+    else:
+        frames = await asyncio.gather(*[binance.klines(tf, limit=300) for tf in tfs])
     # Closed candles only: the exchange includes the forming bar as the last row.
     dfs = {tf: _drop_unclosed(df) for tf, df in zip(tfs, frames)}
     inds = {tf: compute_indicators(df) for tf, df in dfs.items()}
@@ -575,7 +583,7 @@ def _flatten_for_confluence(ctx: dict[str, Any]) -> dict[str, Any]:
 
 async def run_cascade(ctx: dict[str, Any], delivered_today: list[dict[str, Any]],
                       last_signal: dict[str, Any] | None,
-                      interpret: bool = True,
+                      interpret: bool | str = True,
                       profile_name: str | None = None,
                       open_trades: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Run levels 1-7 and return a result describing the outcome."""
@@ -863,28 +871,42 @@ async def run_cascade(ctx: dict[str, Any], delivered_today: list[dict[str, Any]]
     max_delay = profile.get("max_decision_delay_seconds")
     if (signal["status"] == "alert" and max_delay
             and freshness is not None and freshness > max_delay):
-        signal["status"] = "journal"
-        signal["deliverable"] = False
-        signal["analysis_status"] = STATUS_MAP["journal"]
-        signal["stale_decision"] = True
-        reasons_list = signal.setdefault("no_trade_reasons", [])
-        reasons_list.append(
-            f"решение через {freshness:.0f} с после закрытия свечи — "
-            f"больше лимита {max_delay:.0f} с для режима "
-            f"{profile.get('analysis_type', '')}")
-        log.warning("[%s] ENTER downgraded to WAIT: decision %.0fs after "
-                    "candle close (limit %.0fs)",
-                    profile.get("analysis_type"), freshness, max_delay)
+        _downgrade_stale(signal, profile, freshness, max_delay)
 
     # AI interpretation is COMMENTARY ONLY: the numeric confidence stays a
     # deterministic function of the evidence (same input -> same output).
     # Blending in an LLM score destroyed both determinism and calibration.
-    if interpret:
+    # interpret="alerts_only" (the scheduled streams) skips the call for
+    # journal-level results nobody is about to act on.
+    if interpret and (interpret != "alerts_only" or signal["status"] == "alert"):
+        started = time.monotonic()
         ai = await claude.interpret_signal(signal)
         signal["ai_confidence"] = ai["confidence"]
         signal["ai_text"] = ai["comment"]
+        # The freshness gate above ran BEFORE this call. Time spent waiting
+        # for the commentary ages the decision too, so re-check with it added.
+        waited = time.monotonic() - started
+        if (signal["status"] == "alert" and max_delay and freshness is not None
+                and freshness + waited > max_delay):
+            _downgrade_stale(signal, profile, freshness + waited, max_delay)
 
     return signal
+
+
+def _downgrade_stale(signal: dict[str, Any], profile: dict[str, Any],
+                     age_seconds: float, max_delay: float) -> None:
+    """ENTER -> WAIT: the decision is too old to act on at the analysed price."""
+    signal["status"] = "journal"
+    signal["deliverable"] = False
+    signal["analysis_status"] = STATUS_MAP["journal"]
+    signal["stale_decision"] = True
+    signal.setdefault("no_trade_reasons", []).append(
+        f"решение через {age_seconds:.0f} с после закрытия свечи — "
+        f"больше лимита {max_delay:.0f} с для режима "
+        f"{profile.get('analysis_type', '')}")
+    log.warning("[%s] ENTER downgraded to WAIT: decision %.0fs after "
+                "candle close (limit %.0fs)",
+                profile.get("analysis_type"), age_seconds, max_delay)
 
 
 # Net directional drift per candle as a fraction of ATR (range != displacement).

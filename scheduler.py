@@ -19,6 +19,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -30,6 +31,110 @@ from pipeline import _drop_unclosed, gather_market_context, run_cascade
 from spot_market import refresh as spot_refresh
 
 log = logging.getLogger(__name__)
+
+# Consecutive failures per stream/job. A bot that fails on every run used to be
+# indistinguishable from a bot that sees no setup: both are silent. Crossing
+# OPERATOR_FAILURE_THRESHOLD sends ONE operator message; recovery sends one more.
+_FAILURES: dict[str, int] = {}
+
+
+def _describe(exc: BaseException | None) -> str:
+    if exc is None:
+        return "неизвестная ошибка"
+    return f"{type(exc).__name__}: {str(exc)[:200]}"
+
+
+async def _note_failure(application, key: str, exc: BaseException | None) -> None:
+    count = _FAILURES.get(key, 0) + 1
+    _FAILURES[key] = count
+    if count == config.OPERATOR_FAILURE_THRESHOLD:
+        await alerts.notify_operator(
+            application.bot,
+            f"🚨 «{key}»: {count} сбоя подряд.\n"
+            f"Последняя ошибка: {_describe(exc)}\n"
+            "Пока ошибка не уйдёт, этот поток ничего не присылает — это сбой, "
+            "а не отсутствие сетапов.")
+
+
+async def _note_success(application, key: str) -> None:
+    count = _FAILURES.pop(key, 0)
+    if count >= config.OPERATOR_FAILURE_THRESHOLD:
+        await alerts.notify_operator(
+            application.bot,
+            f"✅ «{key}» восстановился после {count} сбоев подряд.")
+
+
+def _ago(ts: datetime | None, now: datetime) -> str:
+    if ts is None:
+        return "ещё не было"
+    minutes = max(int((now - ts).total_seconds() // 60), 0)
+    if minutes < 90:
+        return f"{minutes} мин назад"
+    return f"{minutes // 60} ч назад"
+
+
+async def status_summary(application, header: str) -> str:
+    """Mode, storage, data source, last run and failure streaks in one message.
+
+    Used for the startup message and the daily heartbeat. It must describe the
+    bot's own health only — never the market.
+    """
+    data = application.bot_data
+    now = datetime.now(timezone.utc)
+    if config.DRY_RUN:
+        mode = ("DRY_RUN — сигналы помечаются как ручные"
+                if config.SEND_DRY_RUN_ALERTS
+                else "DRY_RUN — торговые алерты НЕ отправляются")
+    else:
+        mode = "LIVE — алерты отправляются"
+    if db.pool is not None:
+        storage = "PostgreSQL"
+    elif db.enabled:
+        storage = "⚠️ память: БД недоступна, данные не сохраняются"
+    else:
+        storage = "⚠️ память: DATABASE_URL не задан"
+    lines = [header, f"Режим: {mode}", f"Хранилище: {storage}"]
+    source = getattr(data.get("binance"), "active_name", None)
+    if source:
+        lines.append(f"Источник данных: {source}")
+    last = data.get("last_analysis_at")
+    if last is not None:
+        outcome = data.get("last_analysis_status") or "—"
+        if data.get("last_analysis_blocked_at"):
+            outcome += f" ({data['last_analysis_blocked_at']})"
+        lines.append(f"Последний анализ: {data.get('last_analysis_tf')}, "
+                     f"{_ago(last, now)} — {outcome}")
+    else:
+        lines.append("Последний анализ: ещё не было")
+    try:
+        lines.append(f"Открытых сделок в журнале: {len(await db.open_trades())}")
+    except Exception:  # noqa: BLE001
+        lines.append("Открытых сделок в журнале: не удалось прочитать")
+    if _FAILURES:
+        streaks = ", ".join(f"{k} ×{v}" for k, v in sorted(_FAILURES.items()))
+        lines.append(f"🚨 Сбои подряд: {streaks}")
+    else:
+        lines.append("Сбоев подряд: нет")
+    for warning in config.CONFIG_WARNINGS:
+        lines.append(f"⚠️ {warning}")
+    return "\n".join(lines)
+
+
+async def heartbeat_job(application) -> None:
+    """Daily proof of life. Silence must mean 'no setup', not 'bot is down'."""
+    text = await status_summary(application, "💓 Бот работает")
+    await alerts.notify_operator(application.bot, text)
+
+
+async def db_reconnect_job(application) -> None:
+    """Leave the in-memory fallback as soon as PostgreSQL answers again."""
+    if not db.degraded:
+        return
+    if await db.try_reconnect():
+        await alerts.notify_operator(
+            application.bot,
+            "✅ БД снова доступна: бот вернулся на PostgreSQL.\n"
+            "Записи, сделанные за время сбоя в памяти, не перенесены.")
 
 
 async def _last_closed_candle_time(binance, timeframe: str):
@@ -79,13 +184,16 @@ async def analysis_job(application, profile_name: str = "swing") -> None:
             config.SYMBOL, timeframe=timeframe, analysis_type=analysis_type)
         last_signal = await db.last_delivered_signal(
             config.SYMBOL, timeframe=timeframe, analysis_type=analysis_type)
-        open_now = await db.open_trades()
+        open_now = await db.open_trades(config.SYMBOL)
         result = await run_cascade(ctx, delivered_today, last_signal,
-                                   interpret=True, profile_name=profile_name,
+                                   interpret="alerts_only",
+                                   profile_name=profile_name,
                                    open_trades=open_now)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         log.exception("analysis_job [%s] failed", profile_name)
+        await _note_failure(application, f"анализ {profile_name}", exc)
         return
+    await _note_success(application, f"анализ {profile_name}")
 
     # Record run telemetry for /status.
     application.bot_data["last_analysis_at"] = datetime.now(timezone.utc)
@@ -96,6 +204,7 @@ async def analysis_job(application, profile_name: str = "swing") -> None:
     # Forecast ledger: EVERY run is recorded — blocked, WAIT and NO_TRADE
     # included. Failures here must never block alert delivery.
     forecast_id = None
+    already_recorded = False
     if config.ENABLE_FORECAST_LEDGER:
         try:
             fc = build_forecast_record(result, ctx, profile)
@@ -106,8 +215,19 @@ async def analysis_job(application, profile_name: str = "swing") -> None:
                 # back into the decision, Telegram or risk path.
                 fc = {**fc, **await enrich_forecast_with_lifecycle(db, fc)}
                 forecast_id = await db.insert_forecast(fc)
+                # None without an exception = the UNIQUE constraint refused the
+                # row: another run already recorded this candle for this mode.
+                already_recorded = forecast_id is None
         except Exception:  # noqa: BLE001
             log.exception("forecast ledger insert failed [%s]", profile_name)
+
+    # The constraint was documented as the dedup backstop but only ever stopped
+    # the ROW: the run carried on and could send the same alert a second time
+    # (startup analysis colliding with the cron slot, overlapping deploys).
+    if already_recorded:
+        log.info("[%s] candle already recorded by another run — nothing delivered",
+                 profile_name)
+        return
 
     # Observation-only profiles (the counter-trend bounce stream) stop here:
     # the run is recorded in the forecast ledger and nothing else happens — no
@@ -194,8 +314,16 @@ async def price_alert_job(application) -> None:
             note = f" ({a['note']})" if a.get("note") else ""
             text = (f"🔔 Алерт по уровню {config.SYMBOL_DISPLAY}: цена {price:,.0f} "
                     f"{'≥' if a['direction'] == 'above' else '≤'} {a['level']:,.0f}{note}")
-            await alerts.send_message(application.bot, str(a["chat_id"]), text)
-            await db.trigger_price_alert(a["id"])
+            # The user set this alert themselves, so it is delivered in every
+            # mode; and it is consumed only once it has actually been sent —
+            # it used to be marked triggered even when nothing went out.
+            sent = await alerts.send_message(
+                application.bot, str(a["chat_id"]), text,
+                allow_dry_run_alerts=True)
+            if sent:
+                await db.trigger_price_alert(a["id"])
+            else:
+                log.warning("price alert #%s not delivered — kept active", a["id"])
 
 
 async def resolve_trades_job(application) -> None:
@@ -212,7 +340,9 @@ async def resolve_trades_job(application) -> None:
     delay outcome detection by up to one bar of the trade's timeframe.
     """
     binance = application.bot_data["binance"]
-    open_trades = await db.open_trades()
+    # Only this symbol's trades: after a SYMBOL change the old instrument's
+    # trades would otherwise be replayed on the new one's candles.
+    open_trades = await db.open_trades(config.SYMBOL)
     if not open_trades:
         return
 
@@ -581,4 +711,32 @@ def build_scheduler(application) -> AsyncIOScheduler:
             # the alerts and the journal included.
             log.exception("spot snapshot job could not be scheduled; the "
                           "scanner will run on whatever snapshot exists")
+    scheduler.add_job(
+        db_reconnect_job, "interval",
+        seconds=config.DB_RECONNECT_INTERVAL_SECONDS,
+        args=[application], id="db_reconnect", max_instances=1, coalesce=True,
+    )
+    if config.ENABLE_HEARTBEAT:
+        scheduler.add_job(
+            heartbeat_job,
+            CronTrigger(timezone="UTC", hour=config.HEARTBEAT_HOUR_UTC, minute=30),
+            args=[application], id="heartbeat", coalesce=True,
+            misfire_grace_time=3600,
+        )
+
+    # Jobs other than the analysis streams do not catch their own exceptions;
+    # APScheduler logs them and moves on. Count those too.
+    def _on_job_event(event) -> None:
+        key = f"задача {event.job_id}"
+        failed = bool(getattr(event, "exception", None))
+        if not failed and key not in _FAILURES:
+            return
+        coro = (_note_failure(application, key, event.exception) if failed
+                else _note_success(application, key))
+        try:
+            asyncio.get_running_loop().create_task(coro)
+        except RuntimeError:  # no loop (scheduler driven outside asyncio)
+            coro.close()
+
+    scheduler.add_listener(_on_job_event, EVENT_JOB_ERROR | EVENT_JOB_EXECUTED)
     return scheduler

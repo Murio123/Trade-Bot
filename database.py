@@ -308,6 +308,40 @@ class Database:
             retries,
         )
 
+    @property
+    def degraded(self) -> bool:
+        """A database is configured but the bot is running on the memory store."""
+        return self.enabled and self.pool is None
+
+    async def try_reconnect(self) -> bool:
+        """One reconnection attempt; True when the pool is (back) up.
+
+        connect() gives up after a few seconds at startup, and until this
+        existed nothing ever tried again: a redeploy that raced a Postgres
+        restart left the bot on the memory store until the next redeploy, with
+        open trades unresolved and every new row lost. Rows written to memory
+        during the outage are NOT migrated — they were never durable.
+        """
+        if not self.enabled or self.pool is not None:
+            return self.pool is not None
+        pool = None
+        try:
+            pool = await asyncpg.create_pool(self.dsn, min_size=1, max_size=5)
+            async with pool.acquire() as conn:
+                await conn.execute(SCHEMA)
+                await conn.execute(MIGRATIONS)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("DB reconnect attempt failed: %s", exc)
+            if pool is not None:
+                try:
+                    await pool.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            return False
+        self.pool = pool
+        log.info("PostgreSQL reconnected; leaving the in-memory store")
+        return True
+
     async def close(self) -> None:
         if self.pool:
             await self.pool.close()
@@ -411,14 +445,24 @@ class Database:
                 stage, current_stop, trade_id,
             )
 
-    async def open_trades(self) -> list[dict[str, Any]]:
+    async def open_trades(self, symbol: str | None = None) -> list[dict[str, Any]]:
+        """Open journal trades, optionally for one symbol.
+
+        Rows whose symbol is NULL predate the column and belong to whatever
+        symbol the bot traded then, so they are always included.
+        """
         if not self.pool:
-            return self._mem.open_trades()
-        async with self.pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT * FROM trades_journal WHERE outcome = 'open' ORDER BY opened_at"
-            )
-            return [dict(r) for r in rows]
+            rows = self._mem.open_trades()
+        else:
+            async with self.pool.acquire() as conn:
+                fetched = await conn.fetch(
+                    "SELECT * FROM trades_journal WHERE outcome = 'open' "
+                    "ORDER BY opened_at"
+                )
+            rows = [dict(r) for r in fetched]
+        if symbol is None:
+            return rows
+        return [r for r in rows if r.get("symbol") in (None, symbol)]
 
     async def close_trade(self, trade_id: int, exit_price: float,
                           outcome: str, pnl_r: float) -> None:

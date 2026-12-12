@@ -6,6 +6,7 @@ key is set, so the bot still produces readable output without Anthropic.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -98,11 +99,18 @@ async def interpret_signal(signal: dict[str, Any]) -> dict[str, Any]:
         conf = max(0.0, min(1.0, base * signal.get("confidence_modifier", 1.0)))
         return {"confidence": round(conf, 2), "comment": ""}
     try:
-        resp = await client.messages.create(
-            model=config.ANTHROPIC_MODEL,
-            max_tokens=400,
-            system=SIGNAL_SYSTEM,
-            messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+        # Commentary only, yet it sits between the decision and the alert: a
+        # slow API must cost a comment, never the alert's freshness. wait_for
+        # bounds the whole call, SDK retries included.
+        resp = await asyncio.wait_for(
+            client.messages.create(
+                model=config.ANTHROPIC_MODEL,
+                max_tokens=400,
+                system=SIGNAL_SYSTEM,
+                messages=[{"role": "user",
+                           "content": json.dumps(payload, ensure_ascii=False)}],
+            ),
+            timeout=config.AI_INTERPRET_TIMEOUT_SECONDS,
         )
         text = _extract_text(resp)
         data = json.loads(text)

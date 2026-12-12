@@ -184,10 +184,20 @@ async def _run_signal(update: Update, context: ContextTypes.DEFAULT_TYPE,
     try:
         ctx = await _fresh_context(context, profile_name=profile_name)
         tf = profile["entry"]
-        delivered_today = await db.signals_today(config.SYMBOL, timeframe=tf)
-        last_signal = await db.last_signal(config.SYMBOL, timeframe=tf)
-        open_now = await db.open_trades()
-        result = await run_cascade(ctx, delivered_today, last_signal,
+        # Same scoping as the scheduled stream: SWING and POSITIONAL share the
+        # 4H timeframe, so filtering by timeframe alone made one profile's
+        # signals consume the other's daily budget and cooldown. The cooldown
+        # counts from the last DELIVERED signal; `last_signal` (any status) is
+        # kept only for the continuity note below.
+        mode = profile.get("analysis_type")
+        delivered_today = await db.signals_today(
+            config.SYMBOL, timeframe=tf, analysis_type=mode)
+        last_delivered = await db.last_delivered_signal(
+            config.SYMBOL, timeframe=tf, analysis_type=mode)
+        last_signal = await db.last_signal(
+            config.SYMBOL, timeframe=tf, analysis_type=mode)
+        open_now = await db.open_trades(config.SYMBOL)
+        result = await run_cascade(ctx, delivered_today, last_delivered,
                                    interpret=True, profile_name=profile_name,
                                    open_trades=open_now)
     except Exception as exc:  # noqa: BLE001
@@ -334,7 +344,11 @@ async def journal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 # Mode order + labels for the history screens.
-_MODES = (("intraday", "⚡ Интрадей"), ("swing", "📊 Свинг"), ("position", "🌊 Позиционный"))
+# Keys are the STORED analysis_type values (profiles.py: INTRADAY / SWING /
+# POSITIONAL). The lower-case profile names used here before matched no row,
+# so every per-mode history screen was permanently empty.
+_MODES = (("INTRADAY", "⚡ Интрадей"), ("SWING", "📊 Свинг"),
+          ("POSITIONAL", "🌊 Позиционный"))
 
 
 def _forecast_line(sig: dict[str, Any]) -> str:
@@ -722,12 +736,19 @@ def register_handlers(application) -> None:
     from telegram.ext import (CallbackQueryHandler, CommandHandler,
                               MessageHandler, TypeHandler, filters)
 
-    # Access control runs before everything else (group -1).
-    if config.TELEGRAM_ALLOWED_CHAT_IDS:
-        application.add_handler(TypeHandler(Update, _gatekeeper), group=-1)
-    else:
-        log.warning("TELEGRAM_ALLOWED_CHAT_IDS is empty -> bot is OPEN to anyone; "
-                    "any stranger can spend your Anthropic tokens via /ask")
+    # Access control runs before everything else (group -1), ALWAYS. It used
+    # to be installed only when a whitelist was configured, so an empty
+    # whitelist meant an open bot whatever ALLOW_PUBLIC_ACCESS said. The
+    # gatekeeper itself lets everyone through only on an explicit opt-in.
+    application.add_handler(TypeHandler(Update, _gatekeeper), group=-1)
+    if not config.TELEGRAM_ALLOWED_CHAT_IDS:
+        if config.ALLOW_PUBLIC_ACCESS:
+            log.warning("ALLOW_PUBLIC_ACCESS=true with an empty whitelist -> "
+                        "bot is OPEN to anyone; any stranger can spend your "
+                        "Anthropic tokens via /ask")
+        else:
+            log.warning("whitelist is empty -> bot is CLOSED to everyone; set "
+                        "TELEGRAM_ALLOWED_CHAT_IDS (or TELEGRAM_ALERT_CHAT_IDS)")
 
     application.add_handler(CommandHandler("start", start_cmd))
     application.add_handler(CommandHandler("help", help_cmd))

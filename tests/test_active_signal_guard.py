@@ -58,7 +58,7 @@ class FakeDb:
     async def last_delivered_signal(self, *args, **kwargs):
         return None
 
-    async def open_trades(self) -> list[dict]:
+    async def open_trades(self, symbol=None) -> list[dict]:
         return []
 
     async def insert_signal(self, record: dict) -> int:
@@ -85,7 +85,7 @@ class _TradesDb:
         self.fail = fail
         self.inserted_trades: list[dict] = []
 
-    async def open_trades(self) -> list[dict]:
+    async def open_trades(self, symbol=None) -> list[dict]:
         if self.fail:
             raise RuntimeError("db down")
         return self.trades

@@ -15,11 +15,34 @@ def _get(name: str, default: str | None = None) -> str | None:
     return val or default
 
 
+_TRUE = {"1", "true", "yes", "on", "y"}
+_FALSE = {"0", "false", "no", "off", "n"}
+
+# Settings that could not be parsed and fell back to their default. main.py
+# logs them at startup and includes them in the operator's startup message.
+CONFIG_WARNINGS: list[str] = []
+
+
 def _get_bool(name: str, default: bool = False) -> bool:
+    """Strict boolean: blank or unrecognised falls back to the DEFAULT.
+
+    The old parser returned False for anything it did not recognise, so
+    `DRY_RUN=ture` (or a blank `DRY_RUN=`) silently switched the bot LIVE.
+    A typo must never be able to choose the less safe mode.
+    """
     raw = os.getenv(name)
     if raw is None:
         return default
-    return raw.strip().lower() in {"1", "true", "yes", "on", "y"}
+    val = raw.strip().lower()
+    if val in _TRUE:
+        return True
+    if val in _FALSE:
+        return False
+    if val:
+        CONFIG_WARNINGS.append(
+            f"{name}={raw!r} не распознано — использовано значение по "
+            f"умолчанию ({default})")
+    return default
 
 
 def _get_float(name: str, default: float) -> float:
@@ -205,6 +228,18 @@ CONTEXT_VERSION = _get("CONTEXT_VERSION", "2026-07-stage9-1")
 # Telegram notifications for visibility.
 DRY_RUN = _get_bool("DRY_RUN", True)
 SEND_DRY_RUN_ALERTS = _get_bool("SEND_DRY_RUN_ALERTS", False)
+
+# --- Operator notifications (sent in every mode, DRY_RUN included) ---------
+# A stream that fails this many times in a row triggers one operator message
+# (and one more when it recovers).
+OPERATOR_FAILURE_THRESHOLD = max(1, _get_int("OPERATOR_FAILURE_THRESHOLD", 3))
+# Daily "I am alive" summary; set ENABLE_HEARTBEAT=false to switch it off.
+ENABLE_HEARTBEAT = _get_bool("ENABLE_HEARTBEAT", True)
+HEARTBEAT_HOUR_UTC = min(23, max(0, _get_int("HEARTBEAT_HOUR_UTC", 6)))
+# How often to retry PostgreSQL while running on the in-memory fallback.
+DB_RECONNECT_INTERVAL_SECONDS = max(15, _get_int("DB_RECONNECT_INTERVAL_SECONDS", 60))
+# Hard ceiling on the commentary-only Claude call that sits on the alert path.
+AI_INTERPRET_TIMEOUT_SECONDS = _get_float("AI_INTERPRET_TIMEOUT_SECONDS", 15.0)
 
 # HTTP behaviour
 HTTP_TIMEOUT = _get_float("HTTP_TIMEOUT", 15.0)

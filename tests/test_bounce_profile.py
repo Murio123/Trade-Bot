@@ -124,7 +124,7 @@ class _ObservationDb:
     async def last_delivered_signal(self, *args, **kwargs):
         return None
 
-    async def open_trades(self) -> list[dict]:
+    async def open_trades(self, symbol=None) -> list[dict]:
         return []
 
     async def insert_signal(self, record: dict) -> int:  # must never be called

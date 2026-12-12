@@ -19,6 +19,11 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# httpx logs every request URL at INFO, and Telegram's URL contains the bot
+# token (…/bot<TOKEN>/getUpdates on every poll); FRED, NewsAPI and Glassnode
+# carry their keys in the query string. Keep those lines out of the logs.
+for _noisy in ("httpx", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 log = logging.getLogger("btc_signal_bot")
 
 
@@ -34,6 +39,9 @@ async def _amain() -> None:
         log.warning("Missing recommended environment variables: %s — the bot "
                     "runs degraded (no AI / no persistence respectively).",
                     ", ".join(recommended))
+
+    for warning in config.CONFIG_WARNINGS:
+        log.warning("config: %s", warning)
 
     from telegram.ext import Application
 
@@ -76,17 +84,23 @@ async def _amain() -> None:
     # Loud degradation: without Postgres the cooldown / daily-limit / journal
     # state lives in memory and resets on every redeploy (duplicate alerts
     # become possible). The owner must know, not discover it from the logs.
+    from bot import alerts as _alerts
+    from scheduler import status_summary
     if db.pool is None:
-        from bot import alerts as _alerts
         log.error("PostgreSQL unavailable — running WITHOUT persistence "
                   "(cooldowns and limits reset on every restart)")
-        await _alerts.broadcast(
-            application.bot,
-            "⚠️ БД недоступна: бот работает без персистентности.\n"
-            "Cooldown, дневной лимит и журнал сбросятся при рестарте — "
-            "возможны повторные алерты. Проверь DATABASE_URL в Railway "
-            "(/status покажет, когда БД вернётся).",
-        )
+    # One operator message per start, in every mode: which mode the bot is in,
+    # where it stores data, and any setting it could not parse. The previous
+    # database warning went through the DRY_RUN gate and was only ever logged
+    # in the default configuration.
+    header = "🚀 Бот запущен"
+    if db.degraded:
+        header += ("\n⚠️ БД недоступна: открытые сделки не ведутся, новые "
+                   "записи пропадут при рестарте. Переподключение — "
+                   f"каждые {config.DB_RECONNECT_INTERVAL_SECONDS} с, "
+                   "о восстановлении сообщу.")
+    await _alerts.notify_operator(
+        application.bot, await status_summary(application, header))
 
     scheduler.start()
     await application.updater.start_polling(drop_pending_updates=True)

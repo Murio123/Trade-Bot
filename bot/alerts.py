@@ -48,12 +48,32 @@ async def broadcast(bot, text: str, chat_ids: Iterable[str] | None = None,
         if not should_send_alert(allow_dry_run_alerts):
             log.info("[DRY_RUN] alert text:\n%s", text)
         return False
-    delivered = True
+    # Delivered to ANYONE counts as delivered. Requiring every chat to succeed
+    # meant one blocked or mistyped recipient left the signal "undelivered":
+    # no cooldown, no journal trade, and the same alert re-sent to the working
+    # chats on every new candle. Per-chat failures are logged by send_message.
+    delivered = False
+    failed: list[str] = []
     for cid in chat_ids:
         sent = await send_message(
             bot, cid, text, allow_dry_run_alerts=allow_dry_run_alerts)
-        delivered = delivered and sent
+        delivered = delivered or sent
+        if not sent:
+            failed.append(str(cid))
+    if delivered and failed:
+        log.error("broadcast reached %d of %d chats; failed: %s",
+                  len(chat_ids) - len(failed), len(chat_ids), ", ".join(failed))
     return delivered
+
+
+async def notify_operator(bot, text: str) -> bool:
+    """Operational message to the alert chats, sent even in DRY_RUN.
+
+    DRY_RUN silences trade alerts, not the news that the bot itself is broken:
+    a failing stream, a lost database or the mode it started in must reach the
+    owner in every mode.
+    """
+    return await broadcast(bot, text, allow_dry_run_alerts=True)
 
 
 async def send_signal_alert(bot, text: str) -> bool:
