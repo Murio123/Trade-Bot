@@ -37,6 +37,7 @@ HELP_TEXT = (
     "🪙 Спот / Монеты:\n"
     "/spot — сканер спотовых монет: факты по текущему рынку\n\n"
     "Сервис:\n"
+    "/export db|market — выгрузить данные бота файлами в этот чат\n"
     "/setalert <цена> — алерт по уровню (/alerts — список, /delalert — удалить)\n"
     "/status — здоровье бота | /testalert — проверка уведомлений\n\n"
     "💬 Любой текст без команды — вопрос к Claude с рыночным контекстом.\n\n"
@@ -437,6 +438,52 @@ async def backtest_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.effective_message.reply_text(report)
 
 
+_EXPORT_USAGE = (
+    "Выгрузка данных бота файлами в этот чат.\n"
+    "/export db — таблицы прогнозов, исходов, сделок и сигналов\n"
+    "/export market — история свечей и funding (занимает 1–3 минуты)\n"
+    "Ничего не меняет: только чтение.")
+
+
+async def export_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/export db|market — send the bot's data to the chat that asked.
+
+    Reaches only whitelisted chats: the gatekeeper runs before every handler.
+    """
+    from bot import export
+    message = update.effective_message
+    kind = (context.args[0].lower() if context.args else "")
+    if kind not in ("db", "market"):
+        await message.reply_text(_EXPORT_USAGE)
+        return
+    await message.reply_text(
+        "⏳ Собираю выгрузку таблиц…" if kind == "db"
+        else "⏳ Собираю историю рынка, это 1–3 минуты…")
+    try:
+        files = await (export.export_db(db) if kind == "db"
+                       else export.export_market(_binance(context)))
+    except export.ExportError as exc:
+        await message.reply_text(f"⚠️ Выгрузка не удалась: {exc}")
+        return
+    except Exception as exc:  # noqa: BLE001
+        log.exception("export %s failed", kind)
+        await message.reply_text(formatting.format_error(exc))
+        return
+
+    sent = 0
+    for item in files:
+        try:
+            await message.reply_document(document=item.data, filename=item.name)
+            sent += 1
+        except Exception:  # noqa: BLE001 - keep sending the rest
+            log.exception("export: sending %s failed", item.name)
+    total_rows = sum(f.rows for f in files[:-1])
+    await message.reply_text(
+        f"✅ Отправлено файлов: {sent} из {len(files)}, строк данных: {total_rows}.\n"
+        "Последний файл — манифест с контрольными суммами. Перешлите все "
+        "файлы в сессию Claude.")
+
+
 async def setalert_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """/setalert <цена> [above|below] — notify when price crosses the level."""
     binance = _binance(context)
@@ -726,6 +773,7 @@ BOT_COMMANDS = [
     ("setalert", "🔔 Поставить алерт по цене"),
     ("alerts", "📋 Мои ценовые алерты"),
     ("status", "🩺 Статус бота"),
+    ("export", "📦 Выгрузка данных файлами"),
     ("ask", "💬 Вопрос к Claude"),
     ("help", "❓ Все команды"),
 ]
@@ -773,6 +821,9 @@ def register_handlers(application) -> None:
     application.add_handler(CommandHandler("journal", journal_cmd))
     application.add_handler(CommandHandler("spot", spot_screener.spot_menu_cmd))
     application.add_handler(CommandHandler("backtest", backtest_cmd))
+    # block=False: a market export pages the exchange for minutes and must not
+    # hold up every other update behind it.
+    application.add_handler(CommandHandler("export", export_cmd, block=False))
     application.add_handler(CommandHandler("status", status_cmd))
     application.add_handler(CommandHandler("testalert", testalert_cmd))
     application.add_handler(CommandHandler("setalert", setalert_cmd))

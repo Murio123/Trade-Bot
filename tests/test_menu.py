@@ -32,7 +32,7 @@ def test_inline_menu_callbacks_have_handlers():
 def test_bot_command_menu_matches_registered_commands():
     # every command shown in the "/" menu must be dispatchable or a known
     # argument-taking command handled outside the dispatch map
-    outside_dispatch = {"setalert", "delalert", "ask", "alerts"}
+    outside_dispatch = {"setalert", "delalert", "ask", "alerts", "export"}
     for cmd, _desc in h.BOT_COMMANDS:
         assert cmd in h.COMMAND_DISPATCH or cmd in outside_dispatch, \
             f"/{cmd} in menu but unhandled"

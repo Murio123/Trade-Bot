@@ -502,6 +502,23 @@ class Database:
                 funding_modelled, closed_at, trade_id,
             )
 
+    # Tables an export may read, mapped to their ordering column. A fixed
+    # mapping, not a format string fed by a caller: the name never reaches SQL
+    # unless it is one of these keys.
+    _EXPORTABLE = {"forecasts": "id", "forecast_outcomes": "forecast_id",
+                   "trades_journal": "id", "signals": "id"}
+
+    async def export_table(self, table: str) -> list[dict[str, Any]]:
+        """Every row of one whitelisted table, oldest first. Read-only."""
+        order = self._EXPORTABLE.get(table)
+        if order is None:
+            raise ValueError(f"table {table!r} is not exportable")
+        if not self.pool:
+            return self._mem.export_table(table)
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(f"SELECT * FROM {table} ORDER BY {order}")
+        return [dict(r) for r in rows]
+
     async def recent_closed_trades(self, symbol: str,
                                    limit: int = 50) -> list[dict[str, Any]]:
         """Closed journal trades, most recently closed first."""
@@ -1038,6 +1055,12 @@ class _MemoryStore:
                 t["net_r"] = net_r
                 t["funding_modelled"] = funding_modelled
                 t["closed_at"] = closed_at or utcnow()
+
+    def export_table(self, table: str) -> list[dict[str, Any]]:
+        source = {"forecasts": self.forecasts,
+                  "forecast_outcomes": list(self.outcomes.values()),
+                  "trades_journal": self.trades, "signals": self.signals}[table]
+        return [dict(r) for r in source]
 
     def recent_closed_trades(self, symbol: str, limit: int = 50):
         closed = [t for t in self.trades
