@@ -1,5 +1,16 @@
 """Trade journal: record delivered signals and manage their lifecycle.
 
+What the journal books, and why it is not the number in the alert:
+
+* **Entry** is the price that was actually on the tape when the alert went out
+  (`executable_price_at_decision`), not the close of the candle the setup was
+  computed on. Nobody can fill at a close that is already minutes old.
+* **1R** is the distance from that entry to the stop, so a late fill that
+  halves the room to the target shows up as half the R.
+* **`pnl_r` is gross** (price only). `net_r` subtracts fees, slippage and
+  funding through `validation.trade_costs` — the same arithmetic the research
+  tools use, so the journal and the backtest speak one unit.
+
 Lifecycle (single position, stop management — no partial sizing):
     open  -> price hits TP1  -> stop moved to breakeven (stage = tp1)
     tp1   -> price hits TP2  -> closed win
@@ -32,14 +43,84 @@ async def can_open_new_trade(symbol: str) -> bool:
     each open trade risks RISK_PERCENT — cap their number across profiles.
 
     Rows with symbol NULL predate the column and are counted against the cap.
+
+    Fail-closed: a risk limit that opens up whenever it cannot be checked is
+    not a limit. An unreadable journal means "do not add exposure".
     """
     try:
         open_now = await db.open_trades()
     except Exception as exc:  # noqa: BLE001
-        log.warning("can_open_new_trade failed (%s) — allowing", exc)
-        return True
+        log.warning("can_open_new_trade failed (%s) — refusing new exposure", exc)
+        return False
     same = [t for t in open_now if t.get("symbol") in (None, symbol)]
     return len(same) < config.MAX_OPEN_TRADES
+
+
+def _as_utc(value: Any) -> pd.Timestamp | None:
+    if value is None:
+        return None
+    ts = pd.Timestamp(value)
+    return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+
+
+def _trade_r(trade: dict[str, Any]) -> float | None:
+    """The R a closed trade contributed: net when it was accounted, else gross."""
+    value = trade.get("net_r")
+    if value is None:
+        value = trade.get("pnl_r")
+    return None if value is None else float(value)
+
+
+def loss_brake(closed: list[dict[str, Any]], now: Any = None) -> str | None:
+    """Reason new trade alerts are paused, or None. Pure, for testability.
+
+    `closed` is most-recently-closed first. Two independent brakes:
+
+    * daily stop — trades closed since 00:00 UTC have lost
+      `DAILY_LOSS_LIMIT_R` or more in total;
+    * streak pause — the last `LOSS_STREAK_PAUSE` closed trades are all
+      losses and the latest of them closed less than
+      `LOSS_STREAK_PAUSE_HOURS` ago.
+
+    Breakeven exits are not losses for the streak, but their costs do count
+    toward the daily total.
+    """
+    now_ts = _as_utc(now) or _as_utc(utcnow())
+    limit = config.DAILY_LOSS_LIMIT_R
+    if limit > 0:
+        day_start = now_ts.normalize()
+        today = [r for r in (_trade_r(t) for t in closed
+                             if (_as_utc(t.get("closed_at")) or now_ts) >= day_start)
+                 if r is not None]
+        day_total = sum(today)
+        if today and day_total <= -limit:
+            return (f"за сегодня {day_total:+.2f}R по закрытым сделкам "
+                    f"(лимит −{limit:g}R), до 00:00 UTC")
+
+    streak = config.LOSS_STREAK_PAUSE
+    hours = config.LOSS_STREAK_PAUSE_HOURS
+    if streak > 0 and hours > 0 and len(closed) >= streak:
+        last = closed[:streak]
+        if all(t.get("outcome") == "loss" for t in last):
+            latest = _as_utc(last[0].get("closed_at"))
+            if latest is not None:
+                resume = latest + pd.Timedelta(hours=hours)
+                if now_ts < resume:
+                    return (f"убыточных сделок подряд: {streak}, "
+                            f"пауза до {resume:%d.%m %H:%M} UTC")
+    return None
+
+
+async def risk_pause_reason(symbol: str) -> str | None:
+    """Loss brake state from the journal. Fail-closed, like the exposure cap."""
+    if config.DAILY_LOSS_LIMIT_R <= 0 and config.LOSS_STREAK_PAUSE <= 0:
+        return None
+    try:
+        closed = await db.recent_closed_trades(symbol, limit=50)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("risk_pause_reason failed (%s) — pausing new alerts", exc)
+        return "журнал сделок недоступен, лимиты убытка проверить нельзя"
+    return loss_brake(closed)
 
 
 async def has_active_trade(symbol: str, analysis_type: str | None,
@@ -68,6 +149,36 @@ async def has_active_trade(symbol: str, analysis_type: str | None,
     return False
 
 
+def booked_entry(signal: dict[str, Any]) -> tuple[float | None, str | None]:
+    """(entry price to book, reason to refuse).
+
+    The entry is the live price at decision time when the signal carries one,
+    else the signal's reference price (old callers, tests). A trade is refused
+    when that price already sits at or beyond the stop or the first target:
+    the setup the alert describes can no longer be entered, and booking it at
+    the candle close would invent a fill that never existed.
+    """
+    reference = signal.get("entry_price")
+    live = signal.get("executable_price_at_decision")
+    try:
+        entry = float(live) if live else None
+    except (TypeError, ValueError):
+        entry = None
+    if entry is None or entry <= 0:
+        entry = reference
+    if entry is None:
+        return None, "no entry price"
+    stop, tp1 = signal.get("stop_loss"), signal.get("target_1")
+    direction = signal.get("direction")
+    if direction in ("long", "short") and stop is not None:
+        sign = 1 if direction == "long" else -1
+        if sign * (entry - stop) <= 0:
+            return None, f"live price {entry} is at or beyond the stop {stop}"
+        if tp1 is not None and sign * (tp1 - entry) <= 0:
+            return None, f"live price {entry} is at or beyond TP1 {tp1}"
+    return float(entry), None
+
+
 async def record_signal_as_trade(signal_id: int, signal: dict[str, Any]) -> int | None:
     # Re-check right before the insert: the scheduler and manual /signal run
     # their guards independently, and both could observe "no active trade"
@@ -79,11 +190,17 @@ async def record_signal_as_trade(signal_id: int, signal: dict[str, Any]) -> int 
         log.info("signal alert suppressed: active signal already open "
                  "(journal insert skipped for signal #%s)", signal_id)
         return None
+    entry, refusal = booked_entry(signal)
+    if refusal:
+        log.warning("journal trade not opened for signal #%s: %s",
+                    signal_id, refusal)
+        return None
     try:
         return await db.insert_trade({
             "signal_id": signal_id,
             "direction": signal.get("direction"),
-            "entry_price": signal.get("entry_price"),
+            "entry_price": entry,
+            "signal_price": signal.get("entry_price"),
             "stop_loss": signal.get("stop_loss"),
             "target": signal.get("target_1"),
             "tp1": signal.get("target_1"),
@@ -127,6 +244,89 @@ def _r(entry: float, stop: float, exit_price: float, direction: str) -> float:
     return round(sign * (exit_price - entry) / risk, 2)
 
 
+# How much of a candle may predate the entry and still be replayed. The
+# scheduled stream opens a trade a minute or two into a fresh candle, and that
+# candle must count: dropping it hid up to a whole bar of stop/target touches.
+# A manual /signal taken deep into a candle is different — most of that bar's
+# range happened before the entry, and replaying it would resolve the trade on
+# prices it never saw.
+_PRE_ENTRY_SHARE = 0.10
+_PRE_ENTRY_MIN = pd.Timedelta(minutes=5)
+
+
+def _candles_since(df: pd.DataFrame, opened_at: Any) -> pd.DataFrame:
+    """Candles a trade opened at `opened_at` was exposed to."""
+    ts = _as_utc(opened_at)
+    if ts is None or "open_time" not in df.columns:
+        return df
+    if "close_time" not in df.columns:
+        return df[df["open_time"] >= ts]
+    span = df["close_time"] - df["open_time"]
+    tolerance = (span * _PRE_ENTRY_SHARE).clip(lower=_PRE_ENTRY_MIN)
+    return df[(df["close_time"] > ts) & (df["open_time"] >= ts - tolerance)]
+
+
+def _exit_time(candle: Any):
+    """When an exit seen in `candle` is booked: the candle's close, but never
+    in the future — the last bar is still forming when it is replayed."""
+    now = utcnow()
+    try:
+        close = _as_utc(candle["close_time"])
+    except (KeyError, IndexError):
+        close = None
+    if close is None:
+        return now
+    close = close.to_pydatetime()
+    return close if close < now else now
+
+
+def net_result(trade: dict[str, Any], closed: dict[str, Any],
+               funding: Any = None) -> dict[str, Any]:
+    """Costs of a closed trade, in R of its actual risk.
+
+    `funding` is a `validation.funding.FundingSeries` or None. The series is
+    pinned to Binance and may be unreachable from the deployment region; then
+    the net figure is still written, minus fees and slippage only, and flagged
+    `funding_modelled=False` so that no report can mistake it for the full
+    number. A trade with no measurable risk has no R at all: every field None.
+    """
+    from validation.funding import FundingError
+    from validation.trade_costs import FUNDING_NOT_MODELLED, trade_costs
+
+    empty = {"cost_r": None, "funding_r": None, "net_r": None,
+             "funding_modelled": None}
+    entry, stop = trade.get("entry_price"), trade.get("stop_loss")
+    gross = closed.get("pnl_r")
+    opened = _as_utc(trade.get("opened_at"))
+    exited = _as_utc(closed.get("exit_time")) or _as_utc(utcnow())
+    if None in (entry, stop, gross) or opened is None or entry == stop:
+        return empty
+    if exited < opened:
+        exited = opened
+    kwargs = dict(entry_price=float(entry), risk_distance=abs(entry - stop),
+                  side=trade.get("direction"), entry_time=opened,
+                  exit_time=exited, gross_r=float(gross))
+    try:
+        try:
+            costs = trade_costs(
+                funding=FUNDING_NOT_MODELLED if funding is None else funding,
+                **kwargs)
+        except FundingError as exc:
+            # The series does not cover the holding interval (or is otherwise
+            # unusable): unknown, and reported as such — never as zero.
+            log.info("trade #%s: funding not available (%s)", trade.get("id"), exc)
+            costs = trade_costs(funding=FUNDING_NOT_MODELLED, **kwargs)
+    except Exception:  # noqa: BLE001 - accounting must not block the close
+        log.exception("trade #%s: cost accounting failed", trade.get("id"))
+        return empty
+    return {
+        "cost_r": round(costs.transaction_r, 4),
+        "funding_r": round(costs.funding_r, 4) if costs.funding_modelled else None,
+        "net_r": round(costs.net_r, 4),
+        "funding_modelled": costs.funding_modelled,
+    }
+
+
 def evaluate_trade(trade: dict[str, Any], df: pd.DataFrame,
                    current_price: float) -> dict[str, Any] | None:
     """Replay the trade and return the new events/state, or None if unchanged."""
@@ -140,12 +340,7 @@ def evaluate_trade(trade: dict[str, Any], df: pd.DataFrame,
     if None in (direction, entry, stop, tp1):
         return None
 
-    candles = df
-    if opened_at is not None and "open_time" in df.columns:
-        ts = pd.Timestamp(opened_at)
-        if ts.tzinfo is None:
-            ts = ts.tz_localize("UTC")
-        candles = df[df["open_time"] >= ts]
+    candles = _candles_since(df, opened_at)
 
     long = direction == "long"
     hit_tp1 = False
@@ -159,14 +354,16 @@ def evaluate_trade(trade: dict[str, Any], df: pd.DataFrame,
             tp1_hit = (high >= tp1) if long else (low <= tp1)
             if stop_hit:  # conservative: stop before target within a candle
                 closed = {"outcome": "loss", "exit_price": stop,
-                          "pnl_r": _r(entry, stop, stop, direction)}
+                          "pnl_r": _r(entry, stop, stop, direction),
+                          "exit_time": _exit_time(c)}
                 break
             if tp1_hit:
                 hit_tp1 = True
                 cur_stop = entry  # move to breakeven
                 if tp2 is None:   # single-target signal -> TP1 closes the trade
                     closed = {"outcome": "win", "exit_price": tp1,
-                              "pnl_r": _r(entry, stop, tp1, direction)}
+                              "pnl_r": _r(entry, stop, tp1, direction),
+                              "exit_time": _exit_time(c)}
                     break
                 # Intra-candle order is unknown: the breakeven stop takes
                 # effect from the NEXT candle. Otherwise the very candle that
@@ -177,11 +374,13 @@ def evaluate_trade(trade: dict[str, Any], df: pd.DataFrame,
             be_hit = (low <= cur_stop) if long else (high >= cur_stop)
             tp2_hit = (high >= tp2) if long else (low <= tp2)
             if be_hit:
-                closed = {"outcome": "breakeven", "exit_price": cur_stop, "pnl_r": 0.0}
+                closed = {"outcome": "breakeven", "exit_price": cur_stop,
+                          "pnl_r": 0.0, "exit_time": _exit_time(c)}
                 break
             if tp2_hit:
                 closed = {"outcome": "win", "exit_price": tp2,
-                          "pnl_r": _r(entry, stop, tp2, direction)}
+                          "pnl_r": _r(entry, stop, tp2, direction),
+                          "exit_time": _exit_time(c)}
                 break
 
     # Expiry for trades that never resolved.
@@ -192,7 +391,8 @@ def evaluate_trade(trade: dict[str, Any], df: pd.DataFrame,
         if utcnow() - opened_ts.to_pydatetime() > timedelta(days=EXPIRY_DAYS):
             r = _r(entry, stop, current_price, direction)
             closed = {"outcome": "win" if r > 0 else "loss" if r < 0 else "breakeven",
-                      "exit_price": current_price, "pnl_r": r, "expired": True}
+                      "exit_price": current_price, "pnl_r": r, "expired": True,
+                      "exit_time": utcnow()}
 
     new_stage = "closed" if closed else ("tp1" if hit_tp1 else "open")
     if _STAGE_RANK[new_stage] <= _STAGE_RANK.get(stored_stage, 0):

@@ -122,6 +122,13 @@ MIN_DIVERSE_CATEGORIES = _get_int("MIN_DIVERSE_CATEGORIES", 3)
 # across ALL profiles. Beyond it alerts are still sent (with a warning) but
 # no new journal trade is opened — the extra entry is over risk budget.
 MAX_OPEN_TRADES = _get_int("MAX_OPEN_TRADES", 3)
+# Loss brakes, applied where alerts are delivered. They never change what the
+# engine decides (every run is still recorded) — they stop NEW trade alerts
+# from reaching the chat while the journal says the day or the streak is bad.
+# Counted in net R of closed journal trades. 0 disables a brake.
+DAILY_LOSS_LIMIT_R = max(_get_float("DAILY_LOSS_LIMIT_R", 2.0), 0.0)
+LOSS_STREAK_PAUSE = max(_get_int("LOSS_STREAK_PAUSE", 3), 0)
+LOSS_STREAK_PAUSE_HOURS = max(_get_float("LOSS_STREAK_PAUSE_HOURS", 24.0), 0.0)
 COOLDOWN_HOURS = _get_int("COOLDOWN_HOURS", 4)
 MAX_SIGNALS_PER_DAY = _get_int("MAX_SIGNALS_PER_DAY", 3)
 ATR_MULTIPLIER = _get_float("ATR_MULTIPLIER", 1.5)

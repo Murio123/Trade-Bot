@@ -52,6 +52,13 @@ def format_risk_cap_note() -> str:
             "вход сверх риск-бюджета. Сделка НЕ добавлена в журнал.")
 
 
+def format_risk_pause_note(reason: str) -> str:
+    """Shown instead of an actionable alert while a loss brake is on."""
+    return (f"⏸ Пауза по риску: {reason}.\n"
+            "Новые торговые алерты не отправляются и сделки в журнал не "
+            "добавляются. Анализ ниже — только для информации.")
+
+
 # D1.2: every descriptive-context message ends with the same honest
 # statement of what it is. No validated trading model exists — H1/H2 were
 # rejected, the confluence score was never validated, C4.3c paused the
@@ -799,6 +806,35 @@ def format_market(price: float | None, funding: dict[str, Any],
     return "\n".join(lines)
 
 
+def _format_journal_net(stats: dict[str, Any]) -> list[str]:
+    """The after-costs block of the journal summary.
+
+    Gross R flatters every trade by the fees, slippage and funding it ignores,
+    so the net figure is the one to read. With few trades the interval is wide
+    and usually straddles zero; saying so is the point.
+    """
+    net_n = stats.get("net_n") or 0
+    if not net_n:
+        return ["После издержек: пока нет сделок с учётом издержек "
+                "(учёт ведётся для сделок, закрытых после обновления)."]
+    lines = [
+        f"💰 После издержек ({net_n} сд.): в среднем "
+        f"{stats.get('net_avg_r', 0):+}R, суммарно {stats.get('net_total_r', 0):+}R",
+    ]
+    low, high = stats.get("net_ci_low"), stats.get("net_ci_high")
+    if low is not None and high is not None:
+        lines.append(f"95% интервал среднего: {low:+}R … {high:+}R")
+        if low <= 0:
+            lines.append("⚠️ Интервал включает ноль: по этим сделкам прибыльность "
+                         "не доказана.")
+    else:
+        lines.append("Интервал не считается: нужно минимум 2 сделки.")
+    missing = stats.get("net_without_funding") or 0
+    if missing:
+        lines.append(f"ℹ️ У {missing} сд. funding неизвестен и не вычтен.")
+    return lines
+
+
 def format_journal(stats: dict[str, Any], open_count: int = 0) -> str:
     total = stats.get("total", 0)
     lines = [
@@ -808,10 +844,11 @@ def format_journal(stats: dict[str, Any], open_count: int = 0) -> str:
     if total:
         lines += [
             f"Винрейт: {stats.get('winrate', 0)}%  ({stats.get('wins', 0)}W / {stats.get('losses', 0)}L)",
-            f"Средний результат: {stats.get('avg_r', 0):+}R",
-            f"Суммарно: {stats.get('total_r', 0):+}R",
+            f"Средний результат (без издержек): {stats.get('avg_r', 0):+}R",
+            f"Суммарно (без издержек): {stats.get('total_r', 0):+}R",
             f"Лучшая: {stats.get('best_r', 0):+}R | Худшая: {stats.get('worst_r', 0):+}R",
         ]
+        lines += _format_journal_net(stats)
     else:
         lines.append("Пока нет закрытых сделок — статистика появится после первых исходов.")
     lines.append(f"Открыто сейчас: {open_count}")
@@ -979,7 +1016,8 @@ def format_trade_event(trade: dict[str, Any], event: dict[str, Any]) -> str:
     outcome = event.get("outcome")
     pnl_r = event.get("pnl_r", 0.0)
     if outcome == "win":
-        emoji, label = "✅", "TP2 достигнут — закрыто в плюс"
+        target = "TP2" if trade.get("tp2") is not None else "TP1"
+        emoji, label = "✅", f"{target} достигнут — закрыто в плюс"
     elif outcome == "loss":
         emoji, label = "🛑", "Стоп — закрыто в минус"
     elif outcome == "breakeven":
@@ -988,11 +1026,16 @@ def format_trade_event(trade: dict[str, Any], event: dict[str, Any]) -> str:
         emoji, label = "ℹ️", outcome or "закрыто"
     if event.get("expired"):
         label = "Закрыто по времени (21 день)"
-    return "\n".join([
+    lines = [
         head,
         f"{emoji} {label}",
         f"Результат: {pnl_r:+.2f}R | выход {_fmt_price(event.get('exit_price'))}",
-    ])
+    ]
+    net_r = event.get("net_r")
+    if net_r is not None:
+        note = "" if event.get("funding_modelled", True) else ", funding неизвестен"
+        lines.append(f"После издержек: {net_r:+.2f}R{note}")
+    return "\n".join(lines)
 
 
 def format_last_signal_note(last: dict[str, Any] | None,

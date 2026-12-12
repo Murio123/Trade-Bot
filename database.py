@@ -218,6 +218,18 @@ ALTER TABLE trades_journal ADD COLUMN IF NOT EXISTS symbol TEXT;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS analysis_type TEXT;
 ALTER TABLE trades_journal ADD COLUMN IF NOT EXISTS analysis_type TEXT;
 
+-- Honest journal accounting. entry_price is now the price that was actually
+-- available when the alert went out; signal_price keeps the candle close the
+-- levels were derived from. pnl_r stays GROSS (its historical meaning) and
+-- net_r = pnl_r - cost_r - funding_r. funding_modelled = FALSE marks a net
+-- figure that is missing its funding term because the series was unavailable.
+-- Old rows keep NULL in all of these: there is no backfill.
+ALTER TABLE trades_journal ADD COLUMN IF NOT EXISTS signal_price DOUBLE PRECISION;
+ALTER TABLE trades_journal ADD COLUMN IF NOT EXISTS cost_r DOUBLE PRECISION;
+ALTER TABLE trades_journal ADD COLUMN IF NOT EXISTS funding_r DOUBLE PRECISION;
+ALTER TABLE trades_journal ADD COLUMN IF NOT EXISTS net_r DOUBLE PRECISION;
+ALTER TABLE trades_journal ADD COLUMN IF NOT EXISTS funding_modelled BOOLEAN;
+
 -- Stage 9: additive analytics metadata on forecasts. All nullable, no defaults,
 -- no backfill — old rows stay NULL and read back as "unknown" in the tools.
 -- Pure ledger/analytics; never consulted by any trading decision or score.
@@ -423,15 +435,15 @@ class Database:
                 INSERT INTO trades_journal
                     (signal_id, direction, entry_price, stop_loss, target,
                      tp1, tp2, stage, current_stop, outcome, timeframe, symbol,
-                     analysis_type)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,'open',$8,'open',$9,$10,$11)
+                     analysis_type, signal_price)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,'open',$8,'open',$9,$10,$11,$12)
                 RETURNING id
                 """,
                 trade.get("signal_id"), trade.get("direction"), trade.get("entry_price"),
                 trade.get("stop_loss"), trade.get("target"),
                 trade.get("tp1"), trade.get("tp2"), trade.get("stop_loss"),
                 trade.get("timeframe"), trade.get("symbol"),
-                trade.get("analysis_type"),
+                trade.get("analysis_type"), trade.get("signal_price"),
             )
             return int(row["id"])
 
@@ -465,15 +477,44 @@ class Database:
         return [r for r in rows if r.get("symbol") in (None, symbol)]
 
     async def close_trade(self, trade_id: int, exit_price: float,
-                          outcome: str, pnl_r: float) -> None:
+                          outcome: str, pnl_r: float, *,
+                          cost_r: float | None = None,
+                          funding_r: float | None = None,
+                          net_r: float | None = None,
+                          funding_modelled: bool | None = None,
+                          closed_at: datetime | None = None) -> None:
+        """Close a trade. `pnl_r` is gross; the keyword terms carry the costs.
+
+        `closed_at` is the time the exit actually happened on the chart, which
+        can be hours before the job that noticed it; it defaults to now.
+        """
         if not self.pool:
-            return self._mem.close_trade(trade_id, exit_price, outcome, pnl_r)
+            return self._mem.close_trade(
+                trade_id, exit_price, outcome, pnl_r, cost_r=cost_r,
+                funding_r=funding_r, net_r=net_r,
+                funding_modelled=funding_modelled, closed_at=closed_at)
         async with self.pool.acquire() as conn:
             await conn.execute(
                 "UPDATE trades_journal SET exit_price=$1, outcome=$2, pnl_r=$3, "
-                "closed_at=now() WHERE id=$4",
-                exit_price, outcome, pnl_r, trade_id,
+                "cost_r=$4, funding_r=$5, net_r=$6, funding_modelled=$7, "
+                "closed_at=COALESCE($8, now()) WHERE id=$9",
+                exit_price, outcome, pnl_r, cost_r, funding_r, net_r,
+                funding_modelled, closed_at, trade_id,
             )
+
+    async def recent_closed_trades(self, symbol: str,
+                                   limit: int = 50) -> list[dict[str, Any]]:
+        """Closed journal trades, most recently closed first."""
+        if not self.pool:
+            return self._mem.recent_closed_trades(symbol, limit)
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT * FROM trades_journal WHERE outcome IS NOT NULL "
+                "AND outcome <> 'open' AND (symbol = $1 OR symbol IS NULL) "
+                "ORDER BY closed_at DESC NULLS LAST LIMIT $2",
+                symbol, limit,
+            )
+        return [dict(r) for r in rows]
 
     async def journal_stats(self, symbol: str,
                             analysis_type: Optional[str] = None) -> dict[str, Any]:
@@ -483,14 +524,16 @@ class Database:
             # symbol IS NULL keeps trades recorded before the column existed.
             if analysis_type:
                 rows = await conn.fetch(
-                    "SELECT outcome, pnl_r FROM trades_journal WHERE outcome IS NOT NULL "
+                    "SELECT outcome, pnl_r, net_r, funding_modelled "
+                    "FROM trades_journal WHERE outcome IS NOT NULL "
                     "AND outcome <> 'open' AND (symbol = $1 OR symbol IS NULL) "
                     "AND analysis_type = $2",
                     symbol, analysis_type,
                 )
             else:
                 rows = await conn.fetch(
-                    "SELECT outcome, pnl_r FROM trades_journal WHERE outcome IS NOT NULL "
+                    "SELECT outcome, pnl_r, net_r, funding_modelled "
+                    "FROM trades_journal WHERE outcome IS NOT NULL "
                     "AND outcome <> 'open' AND (symbol = $1 OR symbol IS NULL)",
                     symbol,
                 )
@@ -850,7 +893,23 @@ def _aggregate_outcomes(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _field(row, key):
+    """Read a column from an asyncpg Record or a dict; None when absent."""
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return None
+
+
 def _aggregate_journal(rows) -> dict[str, Any]:
+    """Journal summary. `avg_r`/`total_r` are GROSS (price only), kept for
+    continuity; the `net_*` fields are after fees, slippage and funding and
+    cover only trades closed since net accounting exists (`net_n`).
+
+    `net_ci_low`/`net_ci_high` bound the mean net R at ~95% (normal
+    approximation, None below 2 trades). An interval that includes zero means
+    the journal does not yet distinguish this from a strategy with no edge.
+    """
     total = len(rows)
     wins = sum(1 for r in rows if (r["outcome"] == "win"))
     losses = sum(1 for r in rows if (r["outcome"] == "loss"))
@@ -858,6 +917,16 @@ def _aggregate_journal(rows) -> dict[str, Any]:
     avg_r = sum(r_values) / len(r_values) if r_values else 0.0
     total_r = sum(r_values) if r_values else 0.0
     winrate = (wins / total * 100) if total else 0.0
+    net = [float(v) for v in (_field(r, "net_r") for r in rows) if v is not None]
+    net_n = len(net)
+    net_avg = sum(net) / net_n if net_n else None
+    ci_low = ci_high = None
+    if net_n >= 2:
+        var = sum((v - net_avg) ** 2 for v in net) / (net_n - 1)
+        half = 1.96 * (var / net_n) ** 0.5
+        ci_low, ci_high = net_avg - half, net_avg + half
+    unfunded = sum(1 for r in rows if _field(r, "net_r") is not None
+                   and _field(r, "funding_modelled") is False)
     return {
         "total": total,
         "wins": wins,
@@ -867,6 +936,12 @@ def _aggregate_journal(rows) -> dict[str, Any]:
         "total_r": round(total_r, 2),
         "best_r": round(max(r_values), 2) if r_values else 0.0,
         "worst_r": round(min(r_values), 2) if r_values else 0.0,
+        "net_n": net_n,
+        "net_avg_r": None if net_avg is None else round(net_avg, 2),
+        "net_total_r": round(sum(net), 2) if net_n else None,
+        "net_ci_low": None if ci_low is None else round(ci_low, 2),
+        "net_ci_high": None if ci_high is None else round(ci_high, 2),
+        "net_without_funding": unfunded,
     }
 
 
@@ -950,13 +1025,26 @@ class _MemoryStore:
                 t["stage"] = stage
                 t["current_stop"] = current_stop
 
-    def close_trade(self, trade_id: int, exit_price: float, outcome: str, pnl_r: float):
+    def close_trade(self, trade_id: int, exit_price: float, outcome: str,
+                    pnl_r: float, *, cost_r=None, funding_r=None, net_r=None,
+                    funding_modelled=None, closed_at=None):
         for t in self.trades:
             if t["id"] == trade_id:
                 t["exit_price"] = exit_price
                 t["outcome"] = outcome
                 t["pnl_r"] = pnl_r
-                t["closed_at"] = utcnow()
+                t["cost_r"] = cost_r
+                t["funding_r"] = funding_r
+                t["net_r"] = net_r
+                t["funding_modelled"] = funding_modelled
+                t["closed_at"] = closed_at or utcnow()
+
+    def recent_closed_trades(self, symbol: str, limit: int = 50):
+        closed = [t for t in self.trades
+                  if t.get("outcome") and t["outcome"] != "open"
+                  and t.get("symbol") in (None, symbol)]
+        closed.sort(key=lambda t: t.get("closed_at") or utcnow(), reverse=True)
+        return closed[:limit]
 
     def journal_stats(self, symbol: str, analysis_type: Optional[str] = None):
         closed = [t for t in self.trades

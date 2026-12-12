@@ -223,18 +223,27 @@ async def _run_signal(update: Update, context: ContextTypes.DEFAULT_TYPE,
     # as an analysis update — never as a new actionable alert.
     risk_capped = False
     duplicate_suppressed = False
+    risk_pause = None
     if result.get("status") in ("alert", "journal"):
         if result["status"] == "alert":
             duplicate_suppressed = await journal.has_active_trade(
                 config.SYMBOL, result.get("analysis_type"),
                 result.get("timeframe"))
+            if not duplicate_suppressed:
+                # Same loss brakes as the scheduled stream: asking by hand
+                # must not be a way around a daily stop.
+                risk_pause = await journal.risk_pause_reason(config.SYMBOL)
         record = {**result,
-                  "delivered": result["status"] == "alert" and not duplicate_suppressed}
+                  "delivered": (result["status"] == "alert"
+                                and not duplicate_suppressed and not risk_pause)}
         signal_id = await db.insert_signal(record)
         if result["status"] == "alert":
             if duplicate_suppressed:
                 log.info("signal alert suppressed: active signal already open "
                          "(manual /signal — informational reply only)")
+            elif risk_pause:
+                log.info("manual /signal under loss brake (%s) — "
+                         "informational reply only", risk_pause)
             # Same aggregate risk cap as the scheduled stream.
             elif await journal.can_open_new_trade(config.SYMBOL):
                 await journal.record_signal_as_trade(signal_id, result)
@@ -251,6 +260,8 @@ async def _run_signal(update: Update, context: ContextTypes.DEFAULT_TYPE,
         text = ("⚠️ Активный сигнал уже открыт. Новый сигнал не отправлен "
                 "и не добавлен в журнал.\n"
                 "Только обновление анализа, не новая торговая идея.\n\n" + text)
+    if risk_pause:
+        text = formatting.format_risk_pause_note(risk_pause) + "\n\n" + text
     if risk_capped:
         text += "\n\n" + formatting.format_risk_cap_note()
     if result.get("status") == "cooldown":

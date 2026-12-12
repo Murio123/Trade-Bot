@@ -274,6 +274,24 @@ async def analysis_job(application, profile_name: str = "swing") -> None:
                 log.info("signal alert suppressed: active signal already open "
                          "(signal #%s, %s)", signal_id, profile_name)
                 return
+            # Loss brakes: same kind of guard. The decision is on record (the
+            # forecast and the signal row above), which keeps the research
+            # sample unbiased, but nothing actionable reaches the chat while
+            # the journal says to stop. The operator hears about it once per
+            # pause, not once per candle.
+            pause = await journal.risk_pause_reason(config.SYMBOL)
+            if pause:
+                log.warning("signal alert suppressed by loss brake (%s): "
+                            "signal #%s, %s", pause, signal_id, profile_name)
+                if application.bot_data.get("risk_pause_notified") != pause:
+                    application.bot_data["risk_pause_notified"] = pause
+                    await alerts.notify_operator(
+                        application.bot,
+                        f"⏸ Пауза по риску: {pause}.\nНовые торговые алерты не "
+                        "отправляются, сделки в журнал не добавляются. Анализ "
+                        "продолжает записываться.")
+                return
+            application.bot_data.pop("risk_pause_notified", None)
             # Aggregate risk cap across profiles: over the cap the alert is
             # still sent (with a warning) but no journal trade is opened.
             can_open = await journal.can_open_new_trade(config.SYMBOL)
@@ -358,6 +376,7 @@ async def resolve_trades_job(application) -> None:
         return
     price = float(frames["1h"]["close"].iloc[-1])
 
+    funding = _UNFETCHED = object()
     for trade in open_trades:
         df = journal.pick_frame(trade, frames)
         evaluation = journal.evaluate_trade(trade, df, price)
@@ -366,8 +385,18 @@ async def resolve_trades_job(application) -> None:
         # Advance stored stage / stop, or close the trade.
         if evaluation["closed"]:
             c = evaluation["closed"]
-            await db.close_trade(trade["id"], c["exit_price"], c["outcome"], c["pnl_r"])
-            log.info("Trade #%s closed: %s (%.2fR)", trade["id"], c["outcome"], c["pnl_r"])
+            if funding is _UNFETCHED:  # one fetch per run, only when needed
+                funding = await _funding_series(binance)
+            net = journal.net_result(trade, c, funding)
+            await db.close_trade(
+                trade["id"], c["exit_price"], c["outcome"], c["pnl_r"],
+                closed_at=c.get("exit_time"), **net)
+            for event in evaluation["events"]:
+                if event["type"] == "closed":
+                    event.update(net)  # the notification reports the net figure
+            log.info("Trade #%s closed: %s (%.2fR gross, %s net)", trade["id"],
+                     c["outcome"], c["pnl_r"],
+                     "n/a" if net["net_r"] is None else f"{net['net_r']:+.2f}R")
         else:
             await db.advance_trade_stage(
                 trade["id"], evaluation["new_stage"], evaluation["current_stop"])
@@ -381,6 +410,22 @@ async def resolve_trades_job(application) -> None:
             # broadcast() silently dropped them in DRY_RUN and, when it did
             # send, sent them unlabelled.
             await alerts.send_signal_alert(application.bot, text)
+
+
+async def _funding_series(binance):
+    """Recent realised funding, or None when the venue cannot be reached.
+
+    None is a legitimate answer, not an error to hide: the journal then books
+    the net result without the funding term and says so on the row.
+    """
+    from validation.funding import series_from_binance_records
+    try:
+        records = await binance.funding_history(config.SYMBOL, limit=1000)
+        return series_from_binance_records(records, symbol=config.SYMBOL)
+    except Exception:  # noqa: BLE001
+        log.warning("funding history unavailable; journal net R will omit "
+                    "funding this cycle", exc_info=True)
+        return None
 
 
 async def _report_abandoned_funding() -> None:
