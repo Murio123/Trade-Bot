@@ -226,8 +226,13 @@ MODEL_VERSION = ANTHROPIC_MODEL
 # Analytics lineage (Stage 9): stamped on every forecast row so later analysis
 # can separate records produced by different strategy / context generations.
 # Pure metadata — NOT used in any trading decision, gate, or score.
-STRATEGY_VERSION = _get("STRATEGY_VERSION", "2026-07-stage9-1")
-CONTEXT_VERSION = _get("CONTEXT_VERSION", "2026-07-stage9-1")
+# 2026-12-audit-1: zones are built from every zone timeframe of the profile
+# (6h for swing, 2h for intraday were never fetched before), the volume point
+# is direction-aware, and missing_invalidation checks the invalidation level.
+# Rows stamped with an earlier version were produced by a different engine and
+# must not be pooled with these when the forward record is evaluated.
+STRATEGY_VERSION = _get("STRATEGY_VERSION", "2026-12-audit-1")
+CONTEXT_VERSION = _get("CONTEXT_VERSION", "2026-12-audit-1")
 
 # --- Operating mode -------------------------------------------------------
 # Dry-run: run the whole pipeline but do NOT send Telegram alerts by default

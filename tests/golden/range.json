@@ -231,45 +231,63 @@
      ]
     },
     {
-     "hi": 96888.97,
+     "hi": 97031.85,
      "kind": "support",
      "lo": 96888.97,
      "sources": [
+      "htf_level_low",
       "val"
+     ],
+     "strength": 0.5,
+     "tfs": []
+    },
+    {
+     "hi": 97795.74,
+     "kind": "support",
+     "lo": 97351.68,
+     "sources": [
+      "fvg_bearish",
+      "fvg_bullish",
+      "htf_level_low"
+     ],
+     "strength": 0.85,
+     "tfs": [
+      "12h",
+      "6h"
+     ]
+    },
+    {
+     "hi": 98230.53,
+     "kind": "support",
+     "lo": 98230.53,
+     "sources": [
+      "htf_level_low"
      ],
      "strength": 0.25,
      "tfs": []
     },
     {
-     "hi": 97700.26,
-     "kind": "support",
-     "lo": 97090.97,
-     "sources": [
-      "fvg_bearish"
-     ],
-     "strength": 0.25,
-     "tfs": [
-      "12h"
-     ]
-    },
-    {
      "hi": 99576.47,
      "kind": "support",
-     "lo": 99215.65,
+     "lo": 98484.76,
      "sources": [
-      "ob_bearish"
+      "htf_level_low",
+      "ob_bearish",
+      "ob_bullish"
      ],
-     "strength": 0.25,
+     "strength": 0.85,
      "tfs": [
-      "12h"
+      "12h",
+      "6h"
      ]
     },
     {
-     "hi": 101741.17,
+     "hi": 102275.62,
      "kind": "support",
      "lo": 99793.91,
      "sources": [
       "equal_lows",
+      "fvg_bullish",
       "htf_level_high",
       "ob_bearish",
       "ob_bullish",
@@ -277,49 +295,26 @@
      ],
      "strength": 1.0,
      "tfs": [
-      "12h"
+      "12h",
+      "6h"
      ]
-    },
-    {
-     "hi": 102239.48,
-     "kind": "support",
-     "lo": 101924.32,
-     "sources": [
-      "equal_lows",
-      "htf_level_high",
-      "ob_bullish"
-     ],
-     "strength": 0.75,
-     "tfs": [
-      "12h"
-     ]
-    },
-    {
-     "hi": 102658.52,
-     "kind": "support",
-     "lo": 102537.84,
-     "sources": [
-      "equal_highs",
-      "equal_lows",
-      "htf_level_high"
-     ],
-     "strength": 0.75,
-     "tfs": []
     },
     {
      "hi": 103216.04,
      "kind": "support",
-     "lo": 102973.36,
+     "lo": 102514.5,
      "sources": [
       "ema200",
       "ema50",
       "equal_highs",
       "equal_lows",
-      "htf_level_high"
+      "htf_level_high",
+      "ob_bearish"
      ],
      "strength": 1.0,
      "tfs": [
-      "4h"
+      "4h",
+      "6h"
      ]
     },
     {
@@ -402,6 +397,48 @@
      "tf": "12h"
     },
     {
+     "atr_distance": 9.706,
+     "pct_distance": 5.5871,
+     "price": 98484.76,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 10.129,
+     "pct_distance": 5.8308,
+     "price": 98230.53,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 10.853,
+     "pct_distance": 6.2476,
+     "price": 97795.74,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 11.593,
+     "pct_distance": 6.6733,
+     "price": 97351.68,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 12.125,
+     "pct_distance": 6.9799,
+     "price": 97031.85,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 12.221,
+     "pct_distance": 7.0351,
+     "price": 96974.33,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
      "atr_distance": 14.552,
      "pct_distance": 8.377,
      "price": 95574.51,
@@ -419,27 +456,6 @@
      "atr_distance": 18.027,
      "pct_distance": 10.3772,
      "price": 93488.0,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 21.063,
-     "pct_distance": 12.1251,
-     "price": 91664.81,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 22.032,
-     "pct_distance": 12.6827,
-     "price": 91083.09,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 22.339,
-     "pct_distance": 12.8594,
-     "price": 90898.77,
      "provenance": "structural",
      "tf": null
     }
@@ -532,6 +548,48 @@
      "tf": "12h"
     },
     {
+     "atr_distance": 9.706,
+     "pct_distance": 5.5871,
+     "price": 98484.76,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 10.129,
+     "pct_distance": 5.8308,
+     "price": 98230.53,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 10.853,
+     "pct_distance": 6.2476,
+     "price": 97795.74,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 11.593,
+     "pct_distance": 6.6733,
+     "price": 97351.68,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 12.125,
+     "pct_distance": 6.9799,
+     "price": 97031.85,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 12.221,
+     "pct_distance": 7.0351,
+     "price": 96974.33,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
      "atr_distance": 14.552,
      "pct_distance": 8.377,
      "price": 95574.51,
@@ -549,27 +607,6 @@
      "atr_distance": 18.027,
      "pct_distance": 10.3772,
      "price": 93488.0,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 21.063,
-     "pct_distance": 12.1251,
-     "price": 91664.81,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 22.032,
-     "pct_distance": 12.6827,
-     "price": 91083.09,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 22.339,
-     "pct_distance": 12.8594,
-     "price": 90898.77,
      "provenance": "structural",
      "tf": null
     }
@@ -590,6 +627,48 @@
      "tf": null
     },
     {
+     "atr_distance": 9.706,
+     "pct_distance": 5.5871,
+     "price": 98484.76,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 10.129,
+     "pct_distance": 5.8308,
+     "price": 98230.53,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 10.853,
+     "pct_distance": 6.2476,
+     "price": 97795.74,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 11.593,
+     "pct_distance": 6.6733,
+     "price": 97351.68,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 12.125,
+     "pct_distance": 6.9799,
+     "price": 97031.85,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 12.221,
+     "pct_distance": 7.0351,
+     "price": 96974.33,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
      "atr_distance": 12.363,
      "pct_distance": 7.1169,
      "price": 96888.97,
@@ -600,41 +679,6 @@
      "atr_distance": 14.552,
      "pct_distance": 8.377,
      "price": 95574.51,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 15.554,
-     "pct_distance": 8.9537,
-     "price": 94972.98,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 18.027,
-     "pct_distance": 10.3772,
-     "price": 93488.0,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 21.063,
-     "pct_distance": 12.1251,
-     "price": 91664.81,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 22.032,
-     "pct_distance": 12.6827,
-     "price": 91083.09,
-     "provenance": "structural",
-     "tf": null
-    },
-    {
-     "atr_distance": 22.339,
-     "pct_distance": 12.8594,
-     "price": 90898.77,
      "provenance": "structural",
      "tf": null
     }
@@ -811,6 +855,7 @@
       "bb_upper": 97027.038902,
       "bbw": 0.080734,
       "bbw_avg": 0.0558,
+      "candle_direction": 1,
       "ema100": 98515.605374,
       "ema20": 93296.412468,
       "ema200": 99631.536972,
@@ -856,6 +901,7 @@
       "bb_upper": 105829.691283,
       "bbw": 0.045386,
       "bbw_avg": 0.072276,
+      "candle_direction": 1,
       "ema100": 110939.474545,
       "ema20": 103948.581217,
       "ema200": 111262.684792,
@@ -901,6 +947,7 @@
       "bb_upper": 98490.663559,
       "bbw": 0.01882,
       "bbw_avg": 0.011368,
+      "candle_direction": -1,
       "ema100": 98524.378881,
       "ema20": 97475.541577,
       "ema200": 99001.641316,
@@ -946,6 +993,7 @@
       "bb_upper": 104201.780859,
       "bbw": 0.029704,
       "bbw_avg": 0.017944,
+      "candle_direction": 1,
       "ema100": 103347.962326,
       "ema20": 103017.413224,
       "ema200": 103216.040329,
@@ -976,6 +1024,52 @@
      "role": "setup",
      "structure": null,
      "tf": "4h",
+     "trend": "bullish"
+    },
+    "6h": {
+     "indicators": {
+      "atr": 493.464493,
+      "avg_volume": 92.24943,
+      "bb_breakout_down": false,
+      "bb_breakout_up": false,
+      "bb_expansion": false,
+      "bb_lower": 99965.568485,
+      "bb_mid": 101378.398524,
+      "bb_squeeze": false,
+      "bb_upper": 102791.228563,
+      "bbw": 0.027872,
+      "bbw_avg": 0.026823,
+      "candle_direction": -1,
+      "ema100": 100163.579507,
+      "ema20": 101403.704984,
+      "ema200": 100177.948002,
+      "ema50": 100527.079128,
+      "ema_aligned_bearish": false,
+      "ema_aligned_bullish": true,
+      "macd": 600.403604,
+      "macd_bearish_cross": false,
+      "macd_bullish_cross": false,
+      "macd_hist": 15.328098,
+      "macd_hist_prev": 28.008738,
+      "macd_signal": 585.075506,
+      "price": 102147.250916,
+      "price_above_vwap": true,
+      "price_below_vwap": false,
+      "rsi": 64.60254,
+      "rsi_prev": 66.101807,
+      "stochrsi_bear_turn": false,
+      "stochrsi_bull_turn": false,
+      "stochrsi_k": 36.876591,
+      "tsi": 28.89232,
+      "tsi_bearish": false,
+      "tsi_bullish": true,
+      "tsi_signal": 26.969363,
+      "volume": 78.031959,
+      "vwap": 100507.841283
+     },
+     "role": "phase",
+     "structure": null,
+     "tf": "6h",
      "trend": "bullish"
     }
    }

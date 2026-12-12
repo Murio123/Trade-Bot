@@ -24,7 +24,8 @@ from analyzer.reversal import detect_reversal
 from analyzer.session_stats import compute_session_stats
 from analyzer.volatility import analyze_volatility
 from analyzer.volume_profile import compute_volume_profile
-from pipeline import _build_htf_zones, _near_key_level, _reversal_mtf
+from pipeline import (_build_htf_zones, _near_key_level, _reversal_mtf,
+                      required_timeframes)
 from signal_engine.profiles import get_profile
 from signal_engine.vetoes import TF_HOURS
 
@@ -70,9 +71,8 @@ def build_ctx(profile_name: str = "swing", seed: int = 1, drift: float = 0.0,
     """Зеркало gather_market_context на синтетических свечах (без сети)."""
     profile = get_profile(profile_name)
     signal_timeframe = profile["entry"]
-    needed = {"1h", "4h", "12h", "1d", signal_timeframe} | set(profile["mtf"])
     dfs = {tf: make_klines(tf, seed=seed, drift=drift, vol=vol)
-           for tf in sorted(needed)}
+           for tf in required_timeframes(profile, signal_timeframe)}
     inds = {tf: compute_indicators(df) for tf, df in dfs.items()}
 
     df_signal, ind_signal = dfs[signal_timeframe], inds[signal_timeframe]

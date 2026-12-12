@@ -131,7 +131,14 @@ def calculate_confluence_score(data: dict[str, Any], direction: str) -> tuple[in
     volume = data.get("volume")
     avg_volume = data.get("avg_volume")
     if volume is not None and avg_volume:
-        if volume > avg_volume * 1.5:
+        # A volume spike confirms the side the candle closed to, and only that
+        # side. It used to add +1 to BOTH totals (the defect already fixed for
+        # the Bollinger breakout above): it lifted weak setups over the
+        # threshold and counted as an extra category for the diversity gate
+        # without saying anything about direction. Unknown direction — no point.
+        candle = data.get("candle_direction")
+        confirms = candle == (1 if bull else -1)
+        if volume > avg_volume * 1.5 and confirms:
             scores["volume"] += 1
             reasons.append("Объём подтверждает движение")
 

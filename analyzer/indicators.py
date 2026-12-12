@@ -95,6 +95,19 @@ def atr(df: pd.DataFrame, length: int = 14) -> pd.Series:
     return tr.ewm(alpha=1 / length, min_periods=length, adjust=False).mean()
 
 
+def _candle_direction(df: pd.DataFrame, idx: int = -1) -> int | None:
+    """+1 / -1 / 0 for the candle at `idx`; None when it has no open."""
+    if "open" not in df.columns:
+        return None
+    try:
+        move = float(df["close"].iloc[idx]) - float(df["open"].iloc[idx])
+    except (TypeError, ValueError):
+        return None
+    if move != move:  # NaN
+        return None
+    return 1 if move > 0 else -1 if move < 0 else 0
+
+
 def compute_indicators(df: pd.DataFrame) -> dict[str, Any]:
     """Return the latest indicator snapshot for a klines DataFrame."""
     close = df["close"]
@@ -139,6 +152,9 @@ def compute_indicators(df: pd.DataFrame) -> dict[str, Any]:
         "vwap": _f(vwap_series.iloc[last]),
         "volume": float(df["volume"].iloc[last]),
         "avg_volume": _f(avg_volume.iloc[last]),
+        # Which way the last candle closed: +1 up, -1 down, 0 flat. A volume
+        # spike only "confirms" the side the candle actually moved to.
+        "candle_direction": _candle_direction(df, last),
     })
 
     # TSI momentum confirmation + VWAP location.

@@ -50,7 +50,12 @@ from validation.trade_costs import FUNDING_NOT_MODELLED, trade_costs
 log = logging.getLogger(__name__)
 
 THRESHOLDS = [5, 6, 7, 8, 9, 10]
-MIN_TRADES_FOR_REC = 8
+# Below this many trades a threshold's mean R is not evidence of anything: the
+# interval around it is wider than any edge this engine could plausibly have.
+# It used to be 8, and the report then named a "best" threshold and projected
+# its return per month — from a handful of trades, picked as the maximum of six
+# tries on the same history it was reported on.
+MIN_TRADES_FOR_VERDICT = 100
 MAX_BARS = 1200          # entry bars to walk (bounds runtime)
 ENTRY_HISTORY = 3000     # entry candles to page back for a stable sample
 
@@ -423,19 +428,40 @@ def _resolve(df, entry_idx: int, direction: str, pos: dict[str, Any]) -> dict[st
 
 
 def _aggregate(setups: list[dict[str, Any]], threshold: int, cooldown_bars: int) -> dict[str, Any]:
-    taken, last_idx = [], -10 ** 9
+    """Trades a threshold would have taken, and what they made.
+
+    One position per profile, as live: while a trade is unresolved the bot
+    sends no second alert for that profile (journal.has_active_trade), so a
+    setup that appears before the previous trade's exit bar is not a trade.
+    Counting those inflated both the trade count and the total R, and made the
+    "independent" trades of a streak share one price move.
+
+    `ci_low`/`ci_high` bound the mean net R at ~95% (normal approximation);
+    None below two trades.
+    """
+    taken, last_idx, busy_until = [], -10 ** 9, -1
     for s in setups:
         if s["score"] < threshold or s["idx"] - last_idx < cooldown_bars:
             continue
+        if s["idx"] < busy_until:
+            continue
         taken.append(s)
         last_idx = s["idx"]
+        busy_until = s.get("exit_idx", s["idx"])
     total = len(taken)
     if total == 0:
         return {"threshold": threshold, "trades": 0}
     wins = sum(1 for t in taken if t["outcome"] == "win")
     total_r = sum(t["r"] for t in taken)
+    avg_r = total_r / total
+    ci_low = ci_high = None
+    if total >= 2:
+        var = sum((t["r"] - avg_r) ** 2 for t in taken) / (total - 1)
+        half = 1.96 * (var / total) ** 0.5
+        ci_low, ci_high = avg_r - half, avg_r + half
     return {"threshold": threshold, "trades": total, "winrate": wins / total * 100,
-            "total_r": total_r, "avg_r": total_r / total}
+            "total_r": total_r, "avg_r": avg_r,
+            "ci_low": ci_low, "ci_high": ci_high}
 
 
 def _funding_line(setups: list[dict[str, Any]], funding_modelled: bool) -> str:
@@ -470,36 +496,58 @@ def _report(setups: list[dict[str, Any]], profile: dict[str, Any],
         f"+ проскальзывание {config.SLIPPAGE_PCT:g}%" + _funding_line(
             setups, funding_modelled),
         "",
-        "Порог │ Сделок │ Винрейт │   Σ R  │ Ср.R",
-        "──────┼────────┼─────────┼────────┼──────",
+        "Порог │ Сделок │ Винрейт │   Σ R  │ Ср.R  │ 95% интервал ср.R",
+        "──────┼────────┼─────────┼────────┼───────┼──────────────────",
     ]
     for r in rows:
         if r["trades"] == 0:
-            lines.append(f"  {r['threshold']:>2}  │   0    │    —    │   —    │  —")
+            lines.append(f"  {r['threshold']:>2}  │   0    │    —    │   —    │   —   │ —")
             continue
+        interval = ("—" if r["ci_low"] is None
+                    else f"{r['ci_low']:+.2f} … {r['ci_high']:+.2f}")
         lines.append(
             f"  {r['threshold']:>2}  │  {r['trades']:>3}   │  {r['winrate']:>4.0f}%  │ "
-            f"{r['total_r']:>+5.1f} │ {r['avg_r']:>+.2f}")
+            f"{r['total_r']:>+5.1f} │ {r['avg_r']:>+.2f} │ {interval}")
 
-    candidates = [r for r in rows if r.get("trades", 0) >= MIN_TRADES_FOR_REC
-                  and r.get("avg_r", -9) > 0]
+    # A threshold is called out only when the sample can carry it: enough
+    # trades AND an interval that stays above zero. Even then it is the best
+    # of six looks at one history, which the note below says. No such
+    # threshold — no "best" line and no monthly projection: a projection of a
+    # number indistinguishable from zero is not information.
+    proven = [r for r in rows if r.get("trades", 0) >= MIN_TRADES_FOR_VERDICT
+              and (r.get("ci_low") or 0) > 0]
+    largest = max((r.get("trades", 0) for r in rows), default=0)
     lines.append("")
-    # D1.2 §15: this is a single-run, in-sample fit — a measurement, not
-    # advice. The numbers stay; the "recommendation" framing (and the
-    # "поставь SCORE_ALERT_MIN=… в Railway" instruction that acted on it)
-    # does not.
-    if candidates:
-        best = max(candidates, key=lambda r: r["avg_r"])
-        lines.append(f"Лучший результат на этой истории: порог {best['threshold']} — "
-                     f"ср. {best['avg_r']:+.2f}R при {best['trades']} сделках.")
+    if proven:
+        best = max(proven, key=lambda r: r["ci_low"])
+        lines.append(f"Порог {best['threshold']}: ср. {best['avg_r']:+.2f}R при "
+                     f"{best['trades']} сделках, интервал выше нуля "
+                     f"({best['ci_low']:+.2f} … {best['ci_high']:+.2f}R).")
         lines += _monthly_projection(best, profile, bars)
+    elif largest < MIN_TRADES_FOR_VERDICT:
+        lines.append(f"Вывод сделать нельзя: максимум {largest} сделок на порог, "
+                     f"нужно не меньше {MIN_TRADES_FOR_VERDICT}. Средний R при "
+                     "таком числе сделок от нуля неотличим.")
     else:
-        lines.append("Ни один порог не дал устойчивого плюса на этой истории.")
+        lines.append("Преимущество не показано: ни у одного порога интервал "
+                     "среднего R не лежит выше нуля.")
     lines.append("")
-    lines.append("ℹ️ Это одиночный прогон на одной и той же истории, по которой "
-                 "подбирался порог — измерение, а не рекомендация. Без "
-                 "funding/on-chain истории оценка приблизительная. Прошлые "
-                 "результаты не гарантируют будущие.")
+    lines.append("ℹ️ Одиночный прогон; шесть порогов проверены на одной истории, "
+                 "поэтому даже лучший из них завышен. Одна позиция на профиль, "
+                 "как вживую. Оценка по живым данным здесь недоступна: нет "
+                 "истории funding-перекоса, on-chain и макро. Измерение, а не "
+                 "рекомендация; порог по нему выбирать нельзя.")
+    if profile.get("htf") != "1d":
+        # Parity drift D13, registered and deliberately not fixed here: the
+        # offline research walk under tools/ is defined as a copy of this
+        # one, and changing the regime changes the category weights under
+        # every registered trial. Until that is done as its own stage the
+        # report says so instead of leaving the reader to assume parity.
+        lines.append("ℹ️ Для этого профиля режим рынка в бэктесте всегда "
+                     "«диапазон»: он берётся только с дневного старшего ТФ, а "
+                     "у профиля старший ТФ не дневной. Вживую режим считается "
+                     "по 1D, поэтому веса категорий и score здесь и в проде "
+                     "расходятся.")
     return "\n".join(lines)
 
 

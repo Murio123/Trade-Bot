@@ -35,7 +35,7 @@ EXPECTED_DRIFT_CLASSIFICATION = {
     "D5": bp.DIVERGES,
     "D6": bp.MISSING,
     "D7": bp.NOT_APPLICABLE,
-    "D8": bp.DIVERGES,
+    "D8": bp.REPRODUCED,  # закрыт в 2026-12: live грузит все zone_tfs
     "D9": bp.DIVERGES,
     "D10": bp.DIVERGES,
     "D11": bp.DIVERGES,
@@ -114,11 +114,22 @@ def test_expected_drift_inventory_matches_audit():
 
 
 def test_observable_drift_demonstrated_per_scenario():
-    """Каждый сценарий реально демонстрирует observable drift (D8..D12)."""
+    """Каждый сценарий реально демонстрирует observable drift (D9..D12)."""
     for r in bp.run_all():
-        assert "D8" in r.observed_drift, f"{r.name}: zone_tfs drift не виден"
-        # backtest использует именно zone_tfs целиком, live — отфильтрованный набор.
-        assert set(r.backtest["zone_tfs_used"]) != set(r.live["zone_tfs_used"])
+        for did in ("D9", "D10", "D12"):
+            assert did in r.observed_drift, f"{r.name}: {did} не виден"
+
+
+def test_zone_timeframes_no_longer_drift():
+    """D8 закрыт: live строит зоны из тех же ТФ, что и backtest.
+
+    До 2026-12 live не загружал 6h (swing) и 2h (intraday) и молча работал на
+    усечённом наборе зон.
+    """
+    for r in bp.run_all():
+        assert "D8" not in r.observed_drift, f"{r.name}: zone_tfs снова расходятся"
+        assert set(r.backtest["zone_tfs_used"]) == set(r.live["zone_tfs_used"])
+        assert "6h" in r.live["zone_tfs_used"]
 
 
 # --- C1-precheck: D13..D15 зарегистрированы и наблюдаемы ---------------------

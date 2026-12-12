@@ -56,21 +56,39 @@ from signal_engine.vetoes import (TF_HOURS, abnormal_volatility,
 log = logging.getLogger(__name__)
 
 
+def required_timeframes(profile: dict[str, Any],
+                        signal_timeframe: str | None = None) -> list[str]:
+    """Every timeframe a profile reads, sorted.
+
+    1h/4h/12h/1d are always there (HTF bias, sessions, the 4-TF reversal
+    read); on top come the entry timeframe, the MTF set, the zone timeframes
+    and the stop timeframe.
+
+    The zone and stop timeframes were missing from this list, and the zone
+    builder silently skipped whatever had not been fetched: swing was
+    documented as "12H + 6H" zones and ran on 12H alone, intraday as
+    "4H + 2H + 1H" and ran without 2H. One function, used by the live fetch
+    and by the synthetic mirror in the tests, so the two cannot drift again.
+    """
+    needed = {"1h", "4h", "12h", "1d", signal_timeframe or profile["entry"]}
+    needed |= set(profile.get("mtf") or [])
+    needed |= set(profile.get("zone_tfs") or [])
+    if profile.get("stop_tf"):
+        needed.add(profile["stop_tf"])
+    return sorted(needed)
+
+
 async def gather_market_context(binance: BinanceClient,
                                 signal_timeframe: str | None = None,
                                 profile_name: str | None = None) -> dict[str, Any]:
     """Fetch raw data from every source and compute all analyzer outputs.
 
-    Fetches the union of timeframes the active profile needs: always 1h/4h/1d
-    (HTF bias, sessions, fallbacks) plus the entry timeframe and every MTF
-    timeframe (e.g. 12h for swing, 15m for intraday).
+    Fetches the union of timeframes the active profile needs — see
+    `required_timeframes`.
     """
     profile = get_profile(profile_name)
     signal_timeframe = signal_timeframe or profile["entry"]
-
-    # 1h/4h/12h/1d always fetched: HTF bias, sessions, and the 4-TF reversal read.
-    needed = {"1h", "4h", "12h", "1d", signal_timeframe} | set(profile["mtf"])
-    tfs = sorted(needed)
+    tfs = required_timeframes(profile, signal_timeframe)
     # One venue per analysis when the client can guarantee it (MarketClient);
     # plain single-exchange clients have nothing to mix.
     # Looked up on the class so a mock client does not grow the method.
@@ -754,7 +772,8 @@ async def run_cascade(ctx: dict[str, Any], delivered_today: list[dict[str, Any]]
             TF_HOURS.get(ctx["timeframe"], 1.0))
     no_trade = [r for r in (
         tp2_reason,
-        missing_invalidation(position.get("stop_loss"), position.get("stop_loss")),
+        missing_invalidation(position.get("stop_loss"), position.get("stop_loss"),
+                             ctx["price"], direction),
         bad_risk_reward(ctx["price"], position["stop_loss"], position["target_2"],
                         profile.get("minimum_risk_reward")),
         low_confidence(confidence, profile.get("minimum_confidence")),

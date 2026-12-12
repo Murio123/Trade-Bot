@@ -72,11 +72,29 @@ def bad_risk_reward(entry: float, stop: float, tp2: float,
     return None
 
 
-def missing_invalidation(stop: float | None, invalidation: float | None) -> str | None:
+def missing_invalidation(stop: float | None, invalidation: float | None,
+                         price: float | None = None,
+                         direction: str | None = None) -> str | None:
+    """A trade needs a level that proves it wrong, on the losing side.
+
+    In this engine the invalidation level IS the stop, so comparing the two
+    for presence (all this gate ever did) could not fail on its own. With
+    `price` and `direction` it checks what the name promises: the level exists
+    and sits where a loss would be — below the entry for a long, above it for a
+    short. A stop at or beyond the entry (zero ATR on a data glitch, a level
+    computed for the other side) is no invalidation at all, and it also makes
+    the risk distance zero or negative for everything computed downstream.
+    """
     if not stop:
         return "нет стоп-лосса"
     if not invalidation:
         return "нет уровня отмены сценария (invalidation)"
+    if price and direction in ("long", "short"):
+        sign = 1 if direction == "long" else -1
+        if sign * (price - invalidation) <= 0:
+            side = "ниже" if direction == "long" else "выше"
+            return (f"уровень отмены {invalidation:.2f} не {side} цены "
+                    f"{price:.2f} — сценарий нечем опровергнуть")
     return None
 
 

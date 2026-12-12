@@ -88,23 +88,135 @@
   "levels": {
    "clusters": [
     {
-     "hi": 116580.88,
+     "hi": 97635.86,
      "kind": "support",
-     "lo": 114724.78,
+     "lo": 97158.04,
      "sources": [
       "ob_bearish"
      ],
      "strength": 0.25,
      "tfs": [
-      "12h"
+      "6h"
      ]
     },
     {
-     "hi": 126113.74,
+     "hi": 99014.82,
      "kind": "support",
-     "lo": 126113.74,
+     "lo": 98041.04,
      "sources": [
+      "ob_bearish"
+     ],
+     "strength": 0.25,
+     "tfs": [
+      "6h"
+     ]
+    },
+    {
+     "hi": 117284.86,
+     "kind": "support",
+     "lo": 114724.78,
+     "sources": [
+      "htf_level_low",
+      "ob_bearish",
+      "ob_bullish"
+     ],
+     "strength": 0.85,
+     "tfs": [
+      "12h",
+      "6h"
+     ]
+    },
+    {
+     "hi": 120239.05,
+     "kind": "support",
+     "lo": 117816.84,
+     "sources": [
+      "htf_level_low",
+      "ob_bullish"
+     ],
+     "strength": 0.5,
+     "tfs": [
+      "6h"
+     ]
+    },
+    {
+     "hi": 121955.36,
+     "kind": "support",
+     "lo": 121955.36,
+     "sources": [
+      "htf_level_high"
+     ],
+     "strength": 0.25,
+     "tfs": []
+    },
+    {
+     "hi": 123557.88,
+     "kind": "support",
+     "lo": 122380.89,
+     "sources": [
+      "fvg_bullish",
+      "htf_level_low",
+      "ob_bullish"
+     ],
+     "strength": 0.75,
+     "tfs": [
+      "6h"
+     ]
+    },
+    {
+     "hi": 124142.48,
+     "kind": "support",
+     "lo": 124142.48,
+     "sources": [
+      "htf_level_high"
+     ],
+     "strength": 0.25,
+     "tfs": []
+    },
+    {
+     "hi": 128823.55,
+     "kind": "support",
+     "lo": 125329.67,
+     "sources": [
+      "fvg_bullish",
+      "htf_level_high",
       "val"
+     ],
+     "strength": 0.75,
+     "tfs": [
+      "6h"
+     ]
+    },
+    {
+     "hi": 129772.89,
+     "kind": "support",
+     "lo": 129265.32,
+     "sources": [
+      "fvg_bullish"
+     ],
+     "strength": 0.25,
+     "tfs": [
+      "6h"
+     ]
+    },
+    {
+     "hi": 130883.78,
+     "kind": "support",
+     "lo": 130381.37,
+     "sources": [
+      "fvg_bullish"
+     ],
+     "strength": 0.25,
+     "tfs": [
+      "6h"
+     ]
+    },
+    {
+     "hi": 132781.0,
+     "kind": "support",
+     "lo": 132781.0,
+     "sources": [
+      "htf_level_high"
      ],
      "strength": 0.25,
      "tfs": []
@@ -490,16 +602,37 @@
      "tf": null
     },
     {
-     "atr_distance": 33.939,
-     "pct_distance": 27.2287,
-     "price": 195076.77,
+     "atr_distance": 24.511,
+     "pct_distance": 19.6649,
+     "price": 123175.92,
      "provenance": "structural",
      "tf": null
     },
     {
-     "atr_distance": 48.76,
-     "pct_distance": 39.119,
-     "price": 213307.92,
+     "atr_distance": 26.899,
+     "pct_distance": 21.5803,
+     "price": 120239.05,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 27.917,
+     "pct_distance": 22.3973,
+     "price": 118986.38,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 28.868,
+     "pct_distance": 23.1601,
+     "price": 117816.84,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 30.047,
+     "pct_distance": 24.1062,
+     "price": 116366.15,
      "provenance": "structural",
      "tf": null
     }
@@ -625,16 +758,37 @@
      "tf": null
     },
     {
-     "atr_distance": 33.939,
-     "pct_distance": 27.2287,
-     "price": 195076.77,
+     "atr_distance": 24.511,
+     "pct_distance": 19.6649,
+     "price": 123175.92,
      "provenance": "structural",
      "tf": null
     },
     {
-     "atr_distance": 48.76,
-     "pct_distance": 39.119,
-     "price": 213307.92,
+     "atr_distance": 26.899,
+     "pct_distance": 21.5803,
+     "price": 120239.05,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 27.917,
+     "pct_distance": 22.3973,
+     "price": 118986.38,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 28.868,
+     "pct_distance": 23.1601,
+     "price": 117816.84,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 30.047,
+     "pct_distance": 24.1062,
+     "price": 116366.15,
      "provenance": "structural",
      "tf": null
     }
@@ -690,16 +844,23 @@
      "tf": null
     },
     {
-     "atr_distance": 33.939,
-     "pct_distance": 27.2287,
-     "price": 195076.77,
+     "atr_distance": 24.511,
+     "pct_distance": 19.6649,
+     "price": 123175.92,
      "provenance": "structural",
      "tf": null
     },
     {
-     "atr_distance": 48.76,
-     "pct_distance": 39.119,
-     "price": 213307.92,
+     "atr_distance": 26.899,
+     "pct_distance": 21.5803,
+     "price": 120239.05,
+     "provenance": "structural",
+     "tf": null
+    },
+    {
+     "atr_distance": 27.917,
+     "pct_distance": 22.3973,
+     "price": 118986.38,
      "provenance": "structural",
      "tf": null
     }
@@ -882,6 +1043,7 @@
       "bb_upper": 210042.113938,
       "bbw": 0.191252,
       "bbw_avg": 0.096981,
+      "candle_direction": 1,
       "ema100": 169783.416297,
       "ema20": 193176.975776,
       "ema200": 155094.751939,
@@ -933,6 +1095,7 @@
       "bb_upper": 344030.620626,
       "bbw": 0.155591,
       "bbw_avg": 0.14781,
+      "candle_direction": 1,
       "ema100": 268692.335366,
       "ema20": 318003.537511,
       "ema200": 231469.054858,
@@ -984,6 +1147,7 @@
       "bb_upper": 103196.718417,
       "bbw": 0.024297,
       "bbw_avg": 0.014393,
+      "candle_direction": 1,
       "ema100": 101717.974008,
       "ema20": 102167.449591,
       "ema200": 101589.00263,
@@ -1035,6 +1199,7 @@
       "bb_upper": 452729664.210515,
       "bbw": 0.472701,
       "bbw_avg": 0.574965,
+      "candle_direction": -1,
       "ema100": 209213049.558405,
       "ema20": 368756389.572387,
       "ema200": 134716951.568252,
@@ -1086,6 +1251,7 @@
       "bb_upper": 154246.127512,
       "bbw": 0.039021,
       "bbw_avg": 0.061174,
+      "candle_direction": 1,
       "ema100": 142795.396945,
       "ema20": 150982.522747,
       "ema200": 134836.675391,
@@ -1122,6 +1288,52 @@
       "trend": "range"
      },
      "tf": "4h",
+     "trend": "bullish"
+    },
+    "6h": {
+     "indicators": {
+      "atr": 1395.71925,
+      "avg_volume": 100.593844,
+      "bb_breakout_down": false,
+      "bb_breakout_up": true,
+      "bb_expansion": true,
+      "bb_lower": 122089.646856,
+      "bb_mid": 126681.475667,
+      "bb_squeeze": false,
+      "bb_upper": 131273.304478,
+      "bbw": 0.072494,
+      "bbw_avg": 0.047067,
+      "candle_direction": 1,
+      "ema100": 119917.918894,
+      "ema20": 127041.142755,
+      "ema200": 114484.057512,
+      "ema50": 123749.325728,
+      "ema_aligned_bearish": false,
+      "ema_aligned_bullish": true,
+      "macd": 2191.401992,
+      "macd_bearish_cross": false,
+      "macd_bullish_cross": false,
+      "macd_hist": 476.232247,
+      "macd_hist_prev": 356.993589,
+      "macd_signal": 1715.169745,
+      "price": 132478.028928,
+      "price_above_vwap": true,
+      "price_below_vwap": false,
+      "rsi": 77.673972,
+      "rsi_prev": 75.074591,
+      "stochrsi_bear_turn": false,
+      "stochrsi_bull_turn": false,
+      "stochrsi_k": 100.0,
+      "tsi": 36.738722,
+      "tsi_bearish": false,
+      "tsi_bullish": true,
+      "tsi_signal": 27.430826,
+      "volume": 78.082778,
+      "vwap": 107718.827056
+     },
+     "role": "phase",
+     "structure": null,
+     "tf": "6h",
      "trend": "bullish"
     }
    }

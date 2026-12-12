@@ -201,10 +201,14 @@ EXPECTED_DRIFT: dict[str, DriftSpec] = {
     "D7": DriftSpec("D7", "stale/freshness", NOT_APPLICABLE,
                     "stale_data / freshness / max_decision_delay неприменимы к истории",
                     observable=False),
-    "D8": DriftSpec("D8", "zone_tfs", DIVERGES,
-                    "backtest строит зоны из zone_tfs целиком (swing: 12h+6h); live "
-                    "фильтрует по фактически загруженным ТФ (swing: только 12h)",
-                    observable=True),
+    # ЗАКРЫТ 2026-12 (аудит, п. 1.1): live не загружал 6h/2h и молча строил
+    # зоны по усечённому набору. pipeline.required_timeframes теперь включает
+    # zone_tfs и stop_tf, и обе стороны используют один набор. Запись оставлена
+    # в инвентаре, чтобы нумерация D1..D15 не сдвигалась; _observe_drift
+    # по-прежнему сравнивает наборы и покажет D8, если расхождение вернётся.
+    "D8": DriftSpec("D8", "zone_tfs", REPRODUCED,
+                    "закрыт: backtest и live строят зоны из zone_tfs целиком "
+                    "(swing: 12h+6h)", observable=False),
     "D9": DriftSpec("D9", "regime", DIVERGES,
                     "backtest: detect_regime без volatility_1d overlay; "
                     "live: с overlay", observable=True),
