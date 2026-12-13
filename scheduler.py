@@ -27,6 +27,7 @@ import config
 from bot import alerts, formatting, journal
 from database import db
 from forecast_lifecycle import enrich_forecast_with_lifecycle
+from paper import runner as paper_runner
 from pipeline import _drop_unclosed, gather_market_context, run_cascade
 from spot_market import refresh as spot_refresh
 
@@ -505,6 +506,18 @@ async def outcome_tracking_job(application) -> None:
     await _report_abandoned_funding()
 
 
+async def paper_trend_job(application) -> None:
+    """PT-1: the daily paper decision (reports/paper/SPEC.md §4).
+
+    Does not catch its own exceptions on purpose: a decision that was due and
+    could not be made is a failure the operator has to hear about, and the job
+    listener below is what counts them.
+    """
+    result = await paper_runner.run_once(
+        application.bot, application.bot_data["binance"])
+    application.bot_data["paper_last_status"] = result.get("status")
+
+
 async def spot_snapshot_job(application) -> None:
     """Keep the spot screener's snapshot fresh (S4A.1).
 
@@ -767,6 +780,16 @@ def build_scheduler(application) -> AsyncIOScheduler:
             CronTrigger(timezone="UTC", hour=config.HEARTBEAT_HOUR_UTC, minute=30),
             args=[application], id="heartbeat", coalesce=True,
             misfire_grace_time=3600,
+        )
+
+    if config.ENABLE_PAPER_TREND:
+        # Hourly, not daily: a restart or a venue hiccup at 00:05 must not
+        # cost the whole day. The job records each day once and is a no-op
+        # for the other 23 runs.
+        scheduler.add_job(
+            paper_trend_job, CronTrigger(timezone="UTC", minute=5),
+            args=[application], id="paper_trend",
+            coalesce=True, max_instances=1, misfire_grace_time=1800,
         )
 
     # Jobs other than the analysis streams do not catch their own exceptions;

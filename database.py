@@ -1,6 +1,7 @@
 """PostgreSQL persistence layer (asyncpg).
 
-Tables: signals, trades_journal, price_alerts, user_settings.
+Tables: signals, trades_journal, price_alerts, user_settings, bot_state,
+forecasts, forecast_outcomes, paper_decisions.
 
 The module degrades gracefully: if DATABASE_URL is not configured it falls
 back to an in-memory store so the rest of the bot can still run in dry-run /
@@ -201,6 +202,34 @@ CREATE TABLE IF NOT EXISTS forecast_outcomes (
     resolved        BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- PT-1 paper ledger (reports/paper/SPEC.md): one row per closed UTC day and
+-- strategy. Append-only apart from `delivered`. A row is the decision AND the
+-- price it was booked at; a day the bot missed stays missing — there is no
+-- backfill, and the gap is counted by the verdict. No order stands behind
+-- any of these rows.
+CREATE TABLE IF NOT EXISTS paper_decisions (
+    id              BIGSERIAL PRIMARY KEY,
+    strategy        TEXT NOT NULL,
+    symbol          TEXT NOT NULL,
+    decision_day    DATE NOT NULL,
+    decided_at      TIMESTAMPTZ NOT NULL,
+    venue           TEXT,
+    close           DOUBLE PRECISION NOT NULL,
+    sma             DOUBLE PRECISION,
+    sigma           DOUBLE PRECISION,
+    state           INTEGER NOT NULL,
+    target_weight   DOUBLE PRECISION NOT NULL,
+    prev_weight     DOUBLE PRECISION NOT NULL,
+    weight          DOUBLE PRECISION NOT NULL,
+    exec_price      DOUBLE PRECISION NOT NULL,
+    equity          DOUBLE PRECISION NOT NULL,
+    peak_equity     DOUBLE PRECISION NOT NULL,
+    stopped         BOOLEAN NOT NULL DEFAULT FALSE,
+    delivered       BOOLEAN NOT NULL DEFAULT FALSE,
+    bars_used       INTEGER,
+    UNIQUE (strategy, symbol, decision_day)
+);
 """
 
 # Idempotent migrations for tables created before lifecycle columns existed.
@@ -276,6 +305,13 @@ CREATE INDEX IF NOT EXISTS idx_forecasts_type_created
 CREATE INDEX IF NOT EXISTS idx_outcomes_unresolved
     ON forecast_outcomes (resolved) WHERE resolved = FALSE;
 """
+
+
+_PAPER_COLS = (
+    "strategy", "symbol", "decision_day", "decided_at", "venue", "close",
+    "sma", "sigma", "state", "target_weight", "prev_weight", "weight",
+    "exec_price", "equity", "peak_equity", "stopped", "delivered", "bars_used",
+)
 
 
 class Database:
@@ -506,7 +542,8 @@ class Database:
     # mapping, not a format string fed by a caller: the name never reaches SQL
     # unless it is one of these keys.
     _EXPORTABLE = {"forecasts": "id", "forecast_outcomes": "forecast_id",
-                   "trades_journal": "id", "signals": "id"}
+                   "trades_journal": "id", "signals": "id",
+                   "paper_decisions": "id"}
 
     async def export_table(self, table: str) -> list[dict[str, Any]]:
         """Every row of one whitelisted table, oldest first. Read-only."""
@@ -796,6 +833,53 @@ class Database:
             )
             return res.endswith("1")
 
+    # --- paper ledger (PT-1) ------------------------------------------------
+    async def insert_paper_decision(self, row: dict[str, Any]) -> Optional[int]:
+        """Record one day's paper decision; None when that day already has one
+        (the UNIQUE constraint is the dedup, as for forecasts)."""
+        if not self.pool:
+            return self._mem.insert_paper_decision(row)
+        cols = [c for c in _PAPER_COLS if c in row]
+        placeholders = ", ".join(f"${i + 1}" for i in range(len(cols)))
+        async with self.pool.acquire() as conn:
+            rec = await conn.fetchrow(
+                f"INSERT INTO paper_decisions ({', '.join(cols)}) "
+                f"VALUES ({placeholders}) "
+                "ON CONFLICT (strategy, symbol, decision_day) DO NOTHING "
+                "RETURNING id",
+                *[row[c] for c in cols],
+            )
+            return int(rec["id"]) if rec else None
+
+    async def last_paper_decision(self, strategy: str,
+                                  symbol: str) -> Optional[dict[str, Any]]:
+        if not self.pool:
+            return self._mem.last_paper_decision(strategy, symbol)
+        async with self.pool.acquire() as conn:
+            rec = await conn.fetchrow(
+                "SELECT * FROM paper_decisions WHERE strategy=$1 AND symbol=$2 "
+                "ORDER BY decision_day DESC LIMIT 1", strategy, symbol)
+        return dict(rec) if rec else None
+
+    async def paper_decisions(self, strategy: str,
+                              symbol: str) -> list[dict[str, Any]]:
+        """Every recorded day of one paper strategy, oldest first."""
+        if not self.pool:
+            return self._mem.paper_decisions(strategy, symbol)
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT * FROM paper_decisions WHERE strategy=$1 AND symbol=$2 "
+                "ORDER BY decision_day", strategy, symbol)
+        return [dict(r) for r in rows]
+
+    async def mark_paper_delivered(self, decision_id: int) -> None:
+        if not self.pool:
+            return self._mem.mark_paper_delivered(decision_id)
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE paper_decisions SET delivered=TRUE WHERE id=$1",
+                decision_id)
+
     # --- bot state (small key->JSON blobs that must survive restarts) ------
     async def get_state(self, key: str) -> Optional[dict[str, Any]]:
         if not self.pool:
@@ -972,6 +1056,8 @@ class _MemoryStore:
         self.forecasts: list[dict[str, Any]] = []
         self.outcomes: dict[int, dict[str, Any]] = {}
         self.state: dict[str, dict[str, Any]] = {}
+        self.paper: list[dict[str, Any]] = []
+        self._pid = 0
         self._sid = 0
         self._aid = 0
         self._tid = 0
@@ -1059,7 +1145,8 @@ class _MemoryStore:
     def export_table(self, table: str) -> list[dict[str, Any]]:
         source = {"forecasts": self.forecasts,
                   "forecast_outcomes": list(self.outcomes.values()),
-                  "trades_journal": self.trades, "signals": self.signals}[table]
+                  "trades_journal": self.trades, "signals": self.signals,
+                  "paper_decisions": self.paper}[table]
         return [dict(r) for r in source]
 
     def recent_closed_trades(self, symbol: str, limit: int = 50):
@@ -1227,6 +1314,35 @@ class _MemoryStore:
         self.alerts = [a for a in self.alerts
                        if not (a["id"] == alert_id and str(a["chat_id"]) == str(chat_id))]
         return len(self.alerts) < before
+
+    # --- paper ledger (mirrors the Postgres semantics) ----------------------
+    def insert_paper_decision(self, row: dict[str, Any]) -> Optional[int]:
+        key = (row.get("strategy"), row.get("symbol"), row.get("decision_day"))
+        for r in self.paper:
+            if (r["strategy"], r["symbol"], r["decision_day"]) == key:
+                return None  # ON CONFLICT DO NOTHING
+        self._pid += 1
+        rec = {c: row.get(c) for c in _PAPER_COLS}
+        rec["id"] = self._pid
+        self.paper.append(rec)
+        return self._pid
+
+    def _paper_rows(self, strategy: str, symbol: str) -> list[dict[str, Any]]:
+        rows = [r for r in self.paper
+                if r["strategy"] == strategy and r["symbol"] == symbol]
+        return sorted(rows, key=lambda r: r["decision_day"])
+
+    def last_paper_decision(self, strategy: str, symbol: str):
+        rows = self._paper_rows(strategy, symbol)
+        return dict(rows[-1]) if rows else None
+
+    def paper_decisions(self, strategy: str, symbol: str):
+        return [dict(r) for r in self._paper_rows(strategy, symbol)]
+
+    def mark_paper_delivered(self, decision_id: int) -> None:
+        for r in self.paper:
+            if r["id"] == decision_id:
+                r["delivered"] = True
 
     def get_state(self, key: str) -> Optional[dict[str, Any]]:
         return self.state.get(key)

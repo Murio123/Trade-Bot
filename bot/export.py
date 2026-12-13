@@ -42,7 +42,8 @@ EXPORT_VERSION = "export_v1"
 
 # The only tables an export may read. A name outside this tuple is refused
 # before any SQL is built — the command takes no table name from the user.
-DB_TABLES = ("forecasts", "forecast_outcomes", "trades_journal", "signals")
+DB_TABLES = ("forecasts", "forecast_outcomes", "trades_journal", "signals",
+             "paper_decisions")
 
 MARKET_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
 # (timeframe, most bars to page back). 1d reaches the listing date of every

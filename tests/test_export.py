@@ -87,11 +87,11 @@ def _seeded_db() -> Database:
     return db
 
 
-def test_db_export_covers_the_four_tables_and_a_manifest():
+def test_db_export_covers_every_table_and_a_manifest():
     files = asyncio.run(export.export_db(_seeded_db()))
     assert [f.name for f in files] == [
         "forecasts.csv.gz", "forecast_outcomes.csv.gz", "trades_journal.csv.gz",
-        "signals.csv.gz", "manifest_db.json"]
+        "signals.csv.gz", "paper_decisions.csv.gz", "manifest_db.json"]
     assert len(_read(files[0].data)) == 3
     manifest = json.loads(files[-1].data)
     assert manifest["forecasts_by_strategy_version"] == {
@@ -274,8 +274,8 @@ def test_export_db_sends_the_files_then_a_summary(monkeypatch):
     message = _run_export(monkeypatch, ["db"])
     assert [name for name, _ in message.documents] == [
         "forecasts.csv.gz", "forecast_outcomes.csv.gz", "trades_journal.csv.gz",
-        "signals.csv.gz", "manifest_db.json"]
-    assert "Отправлено файлов: 5 из 5" in message.texts[-1]
+        "signals.csv.gz", "paper_decisions.csv.gz", "manifest_db.json"]
+    assert "Отправлено файлов: 6 из 6" in message.texts[-1]
 
 
 @pytest.mark.parametrize("args", [[], ["users"], ["price_alerts"]])

@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from paper.rule import sma_state  # noqa: F401  (the one implementation)
 from validation.cost_sensitivity import bootstrap_ci
 from validation.cpcv import CPCVConfig, backtest_paths, combinatorial_splits
 from validation.deflated_sharpe import DeflatedSharpeError, pbo, sharpe_stats
@@ -104,21 +105,6 @@ def day_index(bars: Bars, date: str) -> int:
 
 
 # --- the rule ----------------------------------------------------------------
-
-def sma_state(close: np.ndarray, n: int) -> np.ndarray:
-    """§4.1: 1 where the close is above its own N-day mean, 0 otherwise.
-
-    The mean includes the day itself. Undefined means flat, never long.
-    """
-    c = np.asarray(close, dtype=float)
-    state = np.zeros(c.size, dtype=float)
-    if n < 1 or c.size < n:
-        return state
-    csum = np.cumsum(np.insert(c, 0, 0.0))
-    sma = (csum[n:] - csum[:-n]) / n
-    state[n - 1:] = (c[n - 1:] > sma).astype(float)
-    return state
-
 
 def positions(state: np.ndarray, delay: int = 1) -> np.ndarray:
     """§4.2: the state of day t is held from the open of day t+delay."""

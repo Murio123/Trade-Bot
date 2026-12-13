@@ -248,6 +248,9 @@ OPERATOR_FAILURE_THRESHOLD = max(1, _get_int("OPERATOR_FAILURE_THRESHOLD", 3))
 # Daily "I am alive" summary; set ENABLE_HEARTBEAT=false to switch it off.
 ENABLE_HEARTBEAT = _get_bool("ENABLE_HEARTBEAT", True)
 HEARTBEAT_HOUR_UTC = min(23, max(0, _get_int("HEARTBEAT_HOUR_UTC", 6)))
+# PT-1 paper trading of the daily trend rule (reports/paper/SPEC.md): one
+# message a day and a paper ledger. Places no orders in any mode.
+ENABLE_PAPER_TREND = _get_bool("ENABLE_PAPER_TREND", True)
 # How often to retry PostgreSQL while running on the in-memory fallback.
 DB_RECONNECT_INTERVAL_SECONDS = max(15, _get_int("DB_RECONNECT_INTERVAL_SECONDS", 60))
 # Hard ceiling on the commentary-only Claude call that sits on the alert path.

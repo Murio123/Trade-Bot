@@ -16,6 +16,7 @@ from analyzer.news import get_fear_greed
 from ai import claude
 from bot import formatting, journal, keyboards, spot_screener
 from database import db
+from paper import runner as paper_runner
 from pipeline import gather_market_context, run_cascade
 
 log = logging.getLogger(__name__)
@@ -33,7 +34,8 @@ HELP_TEXT = (
     "/intraday — фьючерсы, интрадей (вход 15m, тренд 4H)\n\n"
     "📓 Торговый журнал:\n"
     "/journal — винрейт и R по закрытым сделкам\n"
-    "/backtest [swing|intraday] — измерение по истории\n\n"
+    "/backtest [swing|intraday] — измерение по истории\n"
+    "/paper — бумажный портфель: дневное трендовое правило, без ордеров\n\n"
     "🪙 Спот / Монеты:\n"
     "/spot — сканер спотовых монет: факты по текущему рынку\n\n"
     "Сервис:\n"
@@ -353,6 +355,13 @@ async def journal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await update.effective_message.reply_text(
         formatting.format_journal(stats, open_count=len(open_trades))
     )
+
+
+async def paper_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/paper: the paper record of the daily trend rule (no orders)."""
+    summary = await paper_runner.status()
+    await update.effective_message.reply_text(
+        formatting.format_paper_status(summary, config.ENABLE_PAPER_TREND))
 
 
 # Mode order + labels for the history screens.
@@ -752,6 +761,7 @@ COMMAND_DISPATCH = {
     "market": market_cmd,
     "funding": funding_cmd,
     "journal": journal_cmd,
+    "paper": paper_cmd,
     "alerts": alerts_cmd,
     "backtest": backtest_cmd,
     "status": status_cmd,
@@ -768,6 +778,7 @@ BOT_COMMANDS = [
     ("signal", "📈 Прогноз: фьючерсы, свинг"),
     ("intraday", "⚡ Прогноз: фьючерсы, интрадей"),
     ("journal", "📓 Журнал: статистика сделок"),
+    ("paper", "📝 Бумажный портфель: трендовое правило"),
     ("spot", "🪙 Спот: сканер монет по фактам"),
     ("backtest", "📉 Измерение порога по истории"),
     ("setalert", "🔔 Поставить алерт по цене"),
@@ -819,6 +830,7 @@ def register_handlers(application) -> None:
     application.add_handler(CommandHandler("market", market_cmd))
     application.add_handler(CommandHandler("funding", funding_cmd))
     application.add_handler(CommandHandler("journal", journal_cmd))
+    application.add_handler(CommandHandler("paper", paper_cmd))
     application.add_handler(CommandHandler("spot", spot_screener.spot_menu_cmd))
     application.add_handler(CommandHandler("backtest", backtest_cmd))
     # block=False: a market export pages the exchange for minutes and must not

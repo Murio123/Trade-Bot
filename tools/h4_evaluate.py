@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from paper.rule import banded, ewma_sigma, target_weights  # noqa: F401
 from tools import h3_evaluate as h3
 from tools import trend_core as tc
 from validation.trial_registry import (Evidence, TIER_COMMITTED_DOCUMENT,
@@ -44,58 +45,11 @@ H4_NO_VALUE = "H4_NO_VALUE"
 
 # --- the rule ----------------------------------------------------------------
 
-def ewma_sigma(close: np.ndarray, halflife: int = HALFLIFE_DAYS) -> np.ndarray:
-    """§5.1–5.2: annualised EWMA volatility of daily log returns.
-
-    `sigma[t]` uses closes up to and including day t. Day 0 has no return and
-    therefore no forecast (NaN).
-    """
-    c = np.asarray(close, dtype=float)
-    sigma = np.full(c.size, np.nan)
-    if c.size < 2:
-        return sigma
-    g2 = np.log(c[1:] / c[:-1]) ** 2
-    lam = 0.5 ** (1.0 / halflife)
-    v = g2[0]
-    sigma[1] = np.sqrt(tc.ANNUAL_DAYS * v)
-    for i in range(1, g2.size):
-        v = lam * v + (1.0 - lam) * g2[i]
-        sigma[i + 1] = np.sqrt(tc.ANNUAL_DAYS * v)
-    return sigma
-
-
-def target_weights(state: np.ndarray, sigma: np.ndarray, target: float) -> np.ndarray:
-    """§5.3: tomorrow's share is today's state times min(1, σ*/σ). No leverage.
-
-    A forecast of zero (a price that did not move) caps at 1; a missing
-    forecast means no position.
-    """
-    s = np.asarray(state, dtype=float)
-    sg = np.asarray(sigma, dtype=float)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        scale = np.where(sg > 0, np.minimum(1.0, target / sg), 1.0)
-    scale = np.where(np.isnan(sg), 0.0, scale)
-    out = np.zeros(s.size)
-    out[1:] = (s * scale)[:-1]
-    return out
-
-
-def banded(target: np.ndarray, band: float = BAND) -> np.ndarray:
-    """§5.4: the held share moves only on entry, on exit, or past the band."""
-    held = np.zeros(np.asarray(target).size)
-    w = 0.0
-    for i, t in enumerate(np.asarray(target, dtype=float)):
-        if t == 0.0 or w == 0.0 or abs(t - w) >= band:
-            w = float(t)
-        held[i] = w
-    return held
-
-
 def weights(bars: tc.Bars, target: float, hi: int | None = None) -> np.ndarray:
     hi = len(bars) if hi is None else hi
     close = bars.c[:hi]
     return banded(target_weights(tc.sma_state(close, tc.PRIMARY_N),
-                                 ewma_sigma(close), target))
+                                 ewma_sigma(close, HALFLIFE_DAYS), target), BAND)
 
 
 # --- evaluation ------------------------------------------------------------

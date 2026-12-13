@@ -1088,3 +1088,126 @@ def format_blocked(result: dict[str, Any],
     lines.append("Условия для наблюдения ещё не сложились — "
                  "проверю снова на следующей свече.")
     return "\n".join(lines)
+
+
+# --- PT-1: paper trading of the daily trend rule ----------------------------
+
+def _pct(x: float, signed: bool = False) -> str:
+    return f"{x * 100:+.1f}%" if signed else f"{x * 100:.0f}%"
+
+
+def _paper_accounts(summary: dict[str, Any], names: tuple[str, ...]) -> list[str]:
+    labels = {"paper": "портфель", "hold": "держать BTC",
+              "h3": "тренд без расчёта доли",
+              "h3_fraction": "тренд в постоянной доле 71%"}
+    out = []
+    for name in names:
+        acc = summary["accounts"][name]
+        out.append(f"• {labels[name]}: {_pct(acc['total_return'], True)}, "
+                   f"просадка {acc['max_drawdown'] * 100:.1f}%")
+    return out
+
+
+def _paper_move(row: dict[str, Any]) -> str:
+    before, after = float(row["prev_weight"]), float(row["weight"])
+    target = float(row["target_weight"])
+    if row.get("stopped"):
+        return "Доля обнулена правилом выключения."
+    if before == after:
+        if after == 0.0:
+            return "Вчера тоже вне рынка — без изменений."
+        note = "без изменений"
+        if abs(target - after) >= 0.005:
+            note += f" (расчётная цель {_pct(target)}, отличие меньше 10 п.п.)"
+        return f"Вчера была {_pct(before)} — {note}."
+    if before == 0.0:
+        return f"Вход: было 0% → стало {_pct(after)}."
+    if after == 0.0:
+        return f"Выход: было {_pct(before)} → стало 0%."
+    return f"Доля изменена: было {_pct(before)} → стало {_pct(after)}."
+
+
+def format_paper_decision(row: dict[str, Any], summary: dict[str, Any]) -> str:
+    """The daily message of the paper portfolio. Never an instruction to trade."""
+    day = row["decision_day"]
+    lines = [
+        f"📝 Бумажный портфель · день {summary.get('day_number', 1)} "
+        f"из {summary.get('period_days', 180)}",
+        f"Решение по закрытию {day:%d.%m.%Y} (UTC)",
+        "",
+    ]
+    if row.get("stopped"):
+        lines.append("⛔ Правило выключено: просадка бумажного портфеля "
+                     "превысила 30%. Доля 0%.")
+    elif float(row["weight"]) > 0:
+        lines.append(f"🟢 В рынке · доля {_pct(float(row['weight']))}")
+    else:
+        lines.append("⚪ Вне рынка · доля 0%")
+    lines.append(_paper_move(row))
+
+    close, mean = float(row["close"]), row.get("sma")
+    if mean:
+        side = "выше" if close > float(mean) else "не выше"
+        lines.append(f"Закрытие {_fmt_price(close)} {side} средней за 100 дней "
+                     f"{_fmt_price(float(mean))} "
+                     f"({_pct(close / float(mean) - 1.0, True)})")
+    if row.get("sigma") is not None:
+        lines.append(f"Прогноз волатильности: {_pct(float(row['sigma']))} годовых")
+    lines.append(f"Цена учёта: {_fmt_price(float(row['exec_price']))} "
+                 f"({row.get('venue') or 'н/д'})")
+    if summary.get("rows"):
+        lines += ["", "С начала ведения:"]
+        lines += _paper_accounts(summary, ("paper", "hold"))
+    lines += ["", "Реальных ордеров нет. Это проверка правила, а не "
+                  "рекомендация. Подробнее — /paper"]
+    return "\n".join(lines)
+
+
+def format_paper_status(summary: dict[str, Any], enabled: bool = True) -> str:
+    """/paper: where the paper record stands. A description, not a verdict."""
+    head = "📝 Бумажный портфель: дневное трендовое правило"
+    if not summary.get("rows"):
+        lines = [head, ""]
+        if enabled:
+            lines.append("Записей пока нет. Первая появится после ближайшего "
+                         "закрытия дня (00:00 UTC), от неё идёт отсчёт 180 дней.")
+        else:
+            lines.append("Режим выключен (ENABLE_PAPER_TREND=false).")
+        lines += ["", "Правило: в рынке, пока дневное закрытие выше средней за "
+                      "100 дней; доля меньше при высокой волатильности. "
+                      "Реальных ордеров нет."]
+        return "\n".join(lines)
+
+    last = summary["last"]
+    lines = [
+        head,
+        f"День {summary['day_number']} из {summary['period_days']} · "
+        f"начато {summary['first_day']:%d.%m.%Y}",
+        "",
+    ]
+    if summary.get("stopped"):
+        lines.append("⛔ Правило выключено: просадка превысила 30%.")
+    elif float(last["weight"]) > 0:
+        lines.append(f"Сейчас: 🟢 в рынке, доля {_pct(float(last['weight']))}")
+    else:
+        lines.append("Сейчас: ⚪ вне рынка")
+    lines.append(f"Последнее решение: {last['decision_day']:%d.%m.%Y}, "
+                 f"цена учёта {_fmt_price(float(last['exec_price']))}")
+    lines += ["", "Итог с начала ведения:"]
+    lines += _paper_accounts(summary, ("paper", "hold", "h3", "h3_fraction"))
+    lines += [
+        "",
+        f"Дней в рынке: {summary['days_in_market']} из {summary['rows']} · "
+        f"изменений доли: {summary['changes']}",
+        f"Пропущено дней: {summary['missed_days']} · "
+        f"записано с опозданием: {summary['late_rows']}",
+        "",
+    ]
+    if summary.get("complete"):
+        lines.append("180 дней прошли. Вердикт считается по выгрузке "
+                     "(/export db и /export market), а не по этим цифрам.")
+    else:
+        lines.append("Это промежуточные цифры. Вердикт выносится один раз, "
+                     "после 180 дней, по критериям, записанным до старта.")
+    lines.append("Реальных ордеров нет.")
+    return "\n".join(lines)
