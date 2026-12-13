@@ -35,6 +35,7 @@ SPEC_PATH = os.path.join("reports", "h3", "SPEC.md")
 DATA_DOC_PATH = os.path.join("reports", "h3", "DATA.md")
 REGISTRY_PATH = os.path.join("reports", "h3", "trials.jsonl")
 MANIFEST_NAME = "manifest.json"
+NOTES_PATH = os.path.join("reports", "h3", "NOTES.md")
 
 PRIMARY_SYMBOL = "BINANCE:BTCUSDT"
 REPLICATION_SYMBOLS = ("BINANCE:ETHUSDT", "BINANCE:SOLUSDT")
@@ -301,7 +302,8 @@ def _row(label: str, d: dict[str, Any]) -> str:
             f"{d['round_trips']} |")
 
 
-def format_report(result: dict[str, Any]) -> str:
+def format_report(result: dict[str, Any], notes: str = "") -> str:
+    """The numbers, then — verbatim — whatever was written by hand about them."""
     h = result["history"]
     c = h["criteria"]
     sh = c["shift"]
@@ -398,7 +400,8 @@ def format_report(result: dict[str, Any]) -> str:
                 ho = rep["holdout"]
                 out += [f"Печать {ho['first_day']} → {ho['last_day']}", "", _ROW_HEAD,
                         _row("N = 100", ho["strategy"]), _row("Держать", ho["hold"]), ""]
-    return "\n".join(out) + "\n"
+    text = "\n".join(out) + "\n"
+    return text + "\n" + notes.strip() + "\n" if notes.strip() else text
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -413,8 +416,12 @@ def main(argv: list[str] | None = None) -> int:
     except InputError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    notes = ""
+    if os.path.exists(NOTES_PATH):
+        with open(NOTES_PATH, encoding="utf-8") as fh:
+            notes = fh.read()
     with open(args.out, "w", encoding="utf-8") as fh:
-        fh.write(format_report(result))
+        fh.write(format_report(result, notes))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump(result, fh, indent=1, default=float)

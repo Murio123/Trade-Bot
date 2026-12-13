@@ -445,3 +445,11 @@ def test_every_run_is_recorded_against_its_declared_trial(tmp_path):
     for trial_id in result["trial_ids"].values():
         assert text.count(trial_id) >= 2          # declaration and execution
     assert result["dataset_version"] in text
+
+
+def test_hand_written_notes_follow_the_numbers_and_do_not_replace_them(tmp_path):
+    result = _run(tmp_path, {ev.PRIMARY_SYMBOL: regime_closes(3400, seed=17)})
+    plain = ev.format_report(result)
+    noted = ev.format_report(result, "## Как это читать\n\nтекст")
+    assert noted.startswith(plain) and noted.endswith("текст\n")
+    assert ev.format_report(result, "  \n") == plain
