@@ -19,3 +19,6 @@ data/
 # and tools/s3_evaluate.py; the governed .md reports are what is tracked.
 reports/s2/s2_labels.json
 reports/s3/s3_results.json
+
+# Trial-registry lock files
+reports/**/trials.jsonl.lock
